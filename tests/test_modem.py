@@ -12,6 +12,34 @@ np = m.np
 
 
 class ModemTests(unittest.TestCase):
+    def test_bad_fcs_can_be_retained_without_losing_next_frame(self):
+        good=m.make_mpdu(b'next')
+        bad=good[:-1]+bytes([good[-1]^1])
+        rx=m.Receiver(keep_bad_fcs=True)
+        frames=rx.feed(np.r_[m.encode(bad),np.zeros(200),m.encode(good),np.zeros(800)])
+        self.assertEqual([f.psdu for f in frames],[bad,good])
+        self.assertEqual(rx.errors['fcs'],1)
+        self.assertEqual(rx.good,1)
+        self.assertEqual(sum(rx.errors.values()),rx.bad)
+
+    def test_capture_preserves_existing_file_flushes_and_marks_bad_crc(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'rx.pcap';path.write_bytes(b'previous capture')
+            writer=m.Pcap(path,5910e6,10e6)
+            self.assertEqual(writer.path.stat().st_size,24)
+            psdu=m.make_mpdu(b'bad');bad=psdu[:-1]+bytes([psdu[-1]^1])
+            writer.write(m.Frame(bad,3,1700000000.,0,20))
+            raw=writer.path.read_bytes()
+            self.assertEqual(raw[48],0x50)
+            self.assertEqual(raw[54:],bad)
+            self.assertEqual(writer.status()['bad_fcs'],1)
+            self.assertEqual(writer.status()['bytes'],len(raw))
+            self.assertEqual(path.read_bytes(),b'previous capture')
+            second=m.Pcap(path,5910e6,10e6)
+            self.assertNotEqual(writer.path,second.path)
+            second.close();writer.close()
+            self.assertFalse(writer.status()['active'])
+
     def test_all_rates_with_channel(self):
         m.self_test()
 
@@ -113,6 +141,46 @@ class FakeAPI:
 
 
 class UHDTests(unittest.TestCase):
+    def test_live_antenna_selection_reaches_uhd(self):
+        import argparse
+        class API:
+            def __init__(self):self.calls=[]
+            def call(self,*a):self.calls.append(a)
+        r=object.__new__(m.Radio);r.api=API();r.usrp=C.c_void_p(1)
+        r.rx=True;r.tx=True;r.antennas={'rx':'RX2','tx':'TX/RX'}
+        r.reconfigure(argparse.Namespace(rx_antenna='TX/RX'),{'rx_antenna'})
+        self.assertEqual(r.api.calls[0][0],'usrp_set_rx_antenna')
+        self.assertEqual(r.api.calls[0][2],b'TX/RX')
+        self.assertEqual(r.antennas['rx'],'TX/RX')
+
+    def test_rf_filter_is_independent_of_sample_rate_and_reads_hardware(self):
+        class BandwidthAPI:
+            def __init__(self):self.requested=[]
+            def call(self,name,*args):
+                if '_set_' in name:self.requested.append((name,args[1]))
+                elif '_get_' in name:C.cast(args[-1],C.POINTER(C.c_double))[0]=1.4e6
+        import argparse
+        radio=object.__new__(m.Radio)
+        radio.api=BandwidthAPI()
+        radio.usrp=C.c_void_p(1)
+        radio.actual_bandwidth={}
+        radio.set_bandwidth('rx',argparse.Namespace(sample_rate=10e6,rf_bandwidth=1.5e6))
+        self.assertEqual(radio.api.requested[-1],('usrp_set_rx_bandwidth',1.5e6))
+        self.assertEqual(radio.actual_bandwidth['rx'],1.4e6)
+        radio.set_bandwidth('rx',argparse.Namespace(sample_rate=61.44e6,rf_bandwidth=0))
+        self.assertEqual(radio.api.requested[-1],('usrp_set_rx_bandwidth',56e6))
+
+    def test_custom_rate_pcap_omits_nonstandard_radiotap_rate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'custom.pcap'
+            writer=m.Pcap(path,433.92e6,61.44e6)
+            writer.write(m.Frame(m.make_mpdu(b'custom'),7,1700000000.,0,20))
+            writer.close()
+            raw=path.read_bytes()
+        present=struct.unpack_from('<I',raw,44)[0]
+        self.assertEqual(present,0x0a)
+        self.assertFalse(present & 4)
+
     def make_radio(self,**kw):
         r=object.__new__(m.Radio)
         r.api=FakeAPI(**kw)

@@ -222,6 +222,30 @@ class EqualizerTests(unittest.TestCase):
 
 
 class ControlTests(unittest.TestCase):
+    def test_antenna_and_capture_controls_validation(self):
+        c=gui.Control(args(),m)
+        c.configure({'rx_antenna':'TX/RX','tx_antenna':'TX/RX','save_bad_fcs':True})
+        self.assertEqual(c.snapshot()['applied']['rx_antenna'],'TX/RX')
+        self.assertTrue(c.snapshot()['applied']['save_bad_fcs'])
+        for settings in ({'tx_antenna':'RX2'},{'rx_antenna':'INVALID'},{'save_bad_fcs':1}):
+            with self.assertRaises(ValueError):c.configure(settings)
+    def test_custom_frequency_sample_rate_and_rf_filter_are_accepted(self):
+        c=gui.Control(args(),m)
+        c.configure({'freq':433.92e6,'sample_rate':2.4e6,'rf_bandwidth':1.5e6})
+        s=c.snapshot()
+        self.assertEqual(s['config']['freq'],433.92e6)
+        self.assertEqual(s['applied']['sample_rate'],2.4e6)
+        self.assertEqual(s['applied']['rf_bandwidth'],1.5e6)
+        c.configure({'rf_bandwidth':0})
+        self.assertEqual(c.snapshot()['applied']['rf_bandwidth'],0)
+
+    def test_custom_radio_limits_and_nonfinite_values_are_rejected(self):
+        for bad in ({'freq':69e6},{'freq':6.1e9},{'sample_rate':0},{'sample_rate':62e6},
+                    {'rf_bandwidth':100e3},{'rf_bandwidth':57e6},{'freq':float('inf')},
+                    {'sample_rate':float('nan')},{'rf_bandwidth':float('nan')}):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):gui.validated(bad)
+
     def test_configuration_is_atomic_and_strict(self):
         c=gui.Control(args(),m)
         before=c.snapshot()['config']
@@ -317,6 +341,39 @@ class HTTPTests(unittest.TestCase):
 
 
 class RuntimeTests(unittest.TestCase):
+    def test_live_capture_saves_bad_fcs_but_udp_receives_only_valid_frames(self):
+        good=m.make_mpdu(b'capture integration')
+        bad=good[:-1]+bytes([good[-1]^1])
+        class FakeRadio:
+            def __init__(self,a):self.rx=True;self.tx=None;self.sent=False
+            def command(self,start):pass
+            def receive(self,n):
+                time.sleep(.01)
+                if not self.sent:
+                    self.sent=True
+                    return m.np.r_[m.np.zeros(200),m.encode(bad),m.np.zeros(300),m.encode(good),m.np.zeros(800)].astype(m.np.complex64),1700000000.,0
+                return m.np.zeros(1024,m.np.complex64),time.time(),0
+            def close(self):pass
+        with tempfile.TemporaryDirectory() as tmp:
+            a=args();a.gui_demo=False;a.mode='rx';a.pcap=str(Path(tmp)/'rx.pcap')
+            a.queue_blocks=8;a.block_size=65536;a.rx_payload_only=False;a.save_bad_fcs=True
+            c=gui.Control(a,m)
+            with patch.object(m,'Radio',FakeRadio),patch.object(m.socket,'socket') as udp:
+                c.start()
+                try:
+                    deadline=time.monotonic()+3
+                    while time.monotonic()<deadline:
+                        saved=c.snapshot()['pcap_status']
+                        if saved and saved['frames']==2 and c.snapshot()['counters'].get('rx')==1:break
+                        time.sleep(.01)
+                    self.assertEqual(saved['frames'],2)
+                    self.assertEqual(saved['bad_fcs'],1)
+                    self.assertTrue(saved['active'])
+                    self.assertTrue(Path(saved['path']).read_bytes().endswith(good))
+                finally:c.close()
+                udp.return_value.sendto.assert_called_once_with(good[:-4],(a.rx_host,a.rx_port))
+            self.assertFalse(c.snapshot()['pcap_status']['active'])
+
     def test_live_reconfigure_at_receive_boundary(self):
         instances=[]
         class FakeRadio:
@@ -360,12 +417,16 @@ class RuntimeTests(unittest.TestCase):
                     self.assertIsNotNone(s['signal']['latest'])
                     self.assertEqual(s['points'],[])
                     self.assertEqual(s['counters']['rx'],0)
-                    c.configure({'sample_rate':5e6,'freq':5890e6,'chan_est':3,'rx_gain':.4})
+                    c.configure({'sample_rate':2.4e6,'freq':433.92e6,'rf_bandwidth':1.5e6,'chan_est':3,'rx_gain':.4,'rx_antenna':'TX/RX'})
                     deadline=time.monotonic()+3
-                    while c.snapshot()['applied']['sample_rate']!=5e6 and time.monotonic()<deadline:time.sleep(.01)
+                    while c.snapshot()['applied']['sample_rate']!=2.4e6 and time.monotonic()<deadline:time.sleep(.01)
                     s=c.snapshot()
-                    self.assertEqual(s['applied']['sample_rate'],5e6)
+                    self.assertEqual(s['applied']['sample_rate'],2.4e6)
+                    self.assertEqual(s['applied']['freq'],433.92e6)
+                    self.assertEqual(s['applied']['rf_bandwidth'],1.5e6)
                     self.assertEqual(s['applied']['chan_est'],3)
+                    self.assertEqual(s['applied']['rx_antenna'],'TX/RX')
+                    self.assertEqual(instances[0].commands[:3],[True,False,True])
                     self.assertFalse(s['error'])
                     self.assertTrue(instances[0].changes)
                 finally:c.close()

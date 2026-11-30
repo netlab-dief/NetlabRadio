@@ -1,5 +1,42 @@
 # Validation performed
 
+## Antenna controls, capture safety and diagnostics — November 30, 2026
+
+- Full regression suite: **48 tests passed**, using the launcher environment
+  with Numba. Includes actual runtime capture through a simulated radio: one
+  valid and one bad-FCS frame saved, only the valid frame forwarded over UDP.
+- RX2/TX-RX selection reaches the UHD antenna setter; TX rejects RX2. Simulated
+  live reconfiguration verifies RX stop/restart at receive boundaries.
+- Capture tests verify existing bytes are preserved, collision paths differ,
+  the header is visible while open, and BADFCS flags/original CRC are retained.
+- Browser demo verified selection of TX/RX and the bad-FCS checkbox, application
+  without JavaScript console errors, and continued spectrum/waterfall display.
+- Local warmed-up Numba benchmarks (minimum of 12 runs) measured about 2.12,
+  6.02 and 16.66 ms for 128/500/1500-byte payloads respectively, QPSK 3/4.
+  The prior 500-byte case measured 7.77 ms. Benchmarks exclude UHD acquisition
+  and GUI symbol callbacks; they are not sustained RF throughput measurements.
+- Existing captures independently checked: 95/95 and 11/11 stored frames had
+  valid CRCs. The 95-frame capture was at 5910 MHz and contained seven MAC
+  sequence-number gaps; their cause cannot be determined from the PCAP alone.
+- No new on-air test or equivalence to GNU Radio sensitivity is claimed.
+
+
+## Manual tuning update — November 26, 2026
+
+- All **43 unittest tests passed** with the current local source tree.
+- Custom frequency, sample rate and independent RF filter accepted atomically;
+  input limits and nonfinite values rejected.
+- Live reconfiguration verified using a simulated radio at 433.92 MHz,
+  2.4 MS/s and a requested 1.5 MHz RF filter.
+- RF filter setter/readback verified with a fake UHD API, independently of
+  sample rate; automatic filter request clamps to the hardware bandwidth range.
+- Custom-rate PCAP omits the nonstandard Radiotap legacy bitrate field.
+- Browser demo verified: manual MHz/MS/s inputs, custom preset indication,
+  applied settings and spectrum/waterfall recentered at 433.920 MHz with
+  displayed RF span 432.720..435.120 MHz.
+- Arbitrary tuning and bandwidth combinations have not been validated on
+  a connected B200 in this update.
+
 ## Waterfall update — November 26, 2026
 
 - All **39 unittest tests passed** with the current local source tree.

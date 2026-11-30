@@ -23,7 +23,7 @@ ENCODINGS = ['BPSK 1/2','BPSK 3/4','QPSK 1/2','QPSK 3/4',
              '16QAM 1/2','16QAM 3/4','64QAM 2/3','64QAM 3/4']
 EQUALIZERS = ['LS','LMS','Linear Comb','STA']
 CHANNELS = [(2412000000.0, '  1 | 2412.0 | 11g'), (2417000000.0, '  2 | 2417.0 | 11g'), (2422000000.0, '  3 | 2422.0 | 11g'), (2427000000.0, '  4 | 2427.0 | 11g'), (2432000000.0, '  5 | 2432.0 | 11g'), (2437000000.0, '  6 | 2437.0 | 11g'), (2442000000.0, '  7 | 2442.0 | 11g'), (2447000000.0, '  8 | 2447.0 | 11g'), (2452000000.0, '  9 | 2452.0 | 11g'), (2457000000.0, ' 10 | 2457.0 | 11g'), (2462000000.0, ' 11 | 2462.0 | 11g'), (2467000000.0, ' 12 | 2467.0 | 11g'), (2472000000.0, ' 13 | 2472.0 | 11g'), (2484000000.0, ' 14 | 2484.0 | 11g'), (5170000000.0, ' 34 | 5170.0 | 11a'), (5180000000.0, ' 36 | 5180.0 | 11a'), (5190000000.0, ' 38 | 5190.0 | 11a'), (5200000000.0, ' 40 | 5200.0 | 11a'), (5210000000.0, ' 42 | 5210.0 | 11a'), (5220000000.0, ' 44 | 5220.0 | 11a'), (5230000000.0, ' 46 | 5230.0 | 11a'), (5240000000.0, ' 48 | 5240.0 | 11a'), (5250000000.0, ' 50 | 5250.0 | 11a'), (5260000000.0, ' 52 | 5260.0 | 11a'), (5270000000.0, ' 54 | 5270.0 | 11a'), (5280000000.0, ' 56 | 5280.0 | 11a'), (5290000000.0, ' 58 | 5290.0 | 11a'), (5300000000.0, ' 60 | 5300.0 | 11a'), (5310000000.0, ' 62 | 5310.0 | 11a'), (5320000000.0, ' 64 | 5320.0 | 11a'), (5500000000.0, '100 | 5500.0 | 11a'), (5510000000.0, '102 | 5510.0 | 11a'), (5520000000.0, '104 | 5520.0 | 11a'), (5530000000.0, '106 | 5530.0 | 11a'), (5540000000.0, '108 | 5540.0 | 11a'), (5550000000.0, '110 | 5550.0 | 11a'), (5560000000.0, '112 | 5560.0 | 11a'), (5570000000.0, '114 | 5570.0 | 11a'), (5580000000.0, '116 | 5580.0 | 11a'), (5590000000.0, '118 | 5590.0 | 11a'), (5600000000.0, '120 | 5600.0 | 11a'), (5610000000.0, '122 | 5610.0 | 11a'), (5620000000.0, '124 | 5620.0 | 11a'), (5630000000.0, '126 | 5630.0 | 11a'), (5640000000.0, '128 | 5640.0 | 11a'), (5660000000.0, '132 | 5660.0 | 11a'), (5670000000.0, '134 | 5670.0 | 11a'), (5680000000.0, '136 | 5680.0 | 11a'), (5690000000.0, '138 | 5690.0 | 11a'), (5700000000.0, '140 | 5700.0 | 11a'), (5710000000.0, '142 | 5710.0 | 11a'), (5720000000.0, '144 | 5720.0 | 11a'), (5745000000.0, '149 | 5745.0 | 11a (SRD)'), (5755000000.0, '151 | 5755.0 | 11a (SRD)'), (5765000000.0, '153 | 5765.0 | 11a (SRD)'), (5775000000.0, '155 | 5775.0 | 11a (SRD)'), (5785000000.0, '157 | 5785.0 | 11a (SRD)'), (5795000000.0, '159 | 5795.0 | 11a (SRD)'), (5805000000.0, '161 | 5805.0 | 11a (SRD)'), (5825000000.0, '165 | 5825.0 | 11a (SRD)'), (5860000000.0, '172 | 5860.0 | 11p'), (5870000000.0, '174 | 5870.0 | 11p'), (5880000000.0, '176 | 5880.0 | 11p'), (5890000000.0, '178 | 5890.0 | 11p'), (5900000000.0, '180 | 5900.0 | 11p'), (5910000000.0, '182 | 5910.0 | 11p'), (5920000000.0, '184 | 5920.0 | 11p')]
-FIELDS = {'tx_gain','sample_rate','lo_offset','rx_gain','freq','encoding','chan_est','pdu_length','interval'}
+FIELDS = {'tx_gain','sample_rate','rf_bandwidth','lo_offset','rx_gain','freq','encoding','chan_est','pdu_length','interval','rx_antenna','tx_antenna','save_bad_fcs'}
 
 
 class SignalMonitor:
@@ -162,13 +162,25 @@ def validated(settings):
     if not isinstance(settings,dict) or set(settings)-FIELDS:
         raise ValueError('Controlli sconosciuti')
     result = {}
-    choices = {'sample_rate':(5e6,10e6,20e6),'lo_offset':(0,6e6,11e6),
-               'freq':tuple(v for v,_ in CHANNELS),'encoding':tuple(range(8)),
+    choices = {'lo_offset':(0,6e6,11e6),'encoding':tuple(range(8)),
                'chan_est':tuple(range(4))}
-    ranges = {'tx_gain':(0,1),'rx_gain':(0,1),'pdu_length':(0,1500),'interval':(100,10000)}
+    ranges = {'tx_gain':(0,1),'rx_gain':(0,1),'pdu_length':(0,1500),'interval':(100,10000),
+              'freq':(70e6,6e9),'sample_rate':(62500,61.44e6)}
     for name,value in settings.items():
+        if name in ('rx_antenna','tx_antenna'):
+            if value not in (('RX2','TX/RX') if name=='rx_antenna' else ('TX/RX',)):
+                raise ValueError('Porta antenna non supportata per '+name)
+            result[name]=value
+            continue
+        if name=='save_bad_fcs':
+            if not isinstance(value,bool):raise ValueError('save_bad_fcs deve essere booleano')
+            result[name]=value
+            continue
         if isinstance(value,bool) or not isinstance(value,(int,float)):
             raise ValueError(f'Valore non numerico per {name}')
+        if not math.isfinite(value):raise ValueError(f'{name}: valore non finito')
+        if name=='rf_bandwidth' and value!=0 and not 200e3<=value<=56e6:
+            raise ValueError('Banda RF: 0 (auto), oppure 0.2..56 MHz')
         if name in choices and value not in choices[name]:
             raise ValueError(f'Valore non ammesso per {name}')
         if name in ranges and not ranges[name][0]<=value<=ranges[name][1]:
@@ -190,8 +202,10 @@ class Control(logging.Handler):
         self.stop_event=threading.Event()
         self.commands=queue.Queue()
         self.worker=None
-        self.config={k:getattr(args,k) for k in FIELDS}
+        defaults={'rx_antenna':'RX2','tx_antenna':'TX/RX','save_bad_fcs':False}
+        self.config={k:getattr(args,k,defaults.get(k,0)) for k in FIELDS}
         self.actual=dict(self.config)
+        self.hardware={}
         self.points=modem.np.empty(0,complex)
         self.logs=collections.deque(maxlen=35)
         self.running=False
@@ -200,6 +214,7 @@ class Control(logging.Handler):
         self.error=''
         self.counters={k:0 for k in ('rx','tx','overflow','dropped','crc_or_sync')}
         self.queue_depth=0
+        self.pcap_status=None
         self.last_frame={}
         self.version=0
         self.demo=bool(args.gui_demo)
@@ -233,6 +248,15 @@ class Control(logging.Handler):
             self.counters=dict(counters)
             self.queue_depth=depth
 
+    def radio_info(self,radio):
+        with self.lock:
+            self.hardware={'rf_bandwidth_hz':dict(getattr(radio,'actual_bandwidth',{})),
+                           'antennas':dict(getattr(radio,'antennas',{})),
+                           'accelerated':self.modem.ACCELERATED}
+
+    def capture_status(self,status):
+        with self.lock:self.pcap_status=dict(status)
+
     def ready(self):
         with self.lock:
             self.is_ready=True
@@ -265,6 +289,8 @@ class Control(logging.Handler):
                 return
             self.stop_event.clear()
             self.error=''
+            self.hardware={}
+            self.pcap_status=None
             self.status='Avvio simulazione…' if self.demo else 'Apertura B200…'
             self.running=True
             self.is_ready=False
@@ -340,6 +366,7 @@ class Control(logging.Handler):
     def snapshot(self):
         with self.lock:
             return {'config':dict(self.config),'applied':dict(self.actual),
+                    'hardware':dict(self.hardware),
                     'points':self.modem.np.c_[self.points.real,self.points.imag].tolist(),
                     'version':self.version,'running':self.running,'ready':self.is_ready,
                     'signal':self.signal_monitor.snapshot(),
@@ -348,7 +375,7 @@ class Control(logging.Handler):
                     'frame':dict(self.last_frame),'logs':list(self.logs),
                     'udp_tx':f'{self.args.tx_host}:{self.args.tx_port}',
                     'udp_rx':f'{self.args.rx_host}:{self.args.rx_port}',
-                    'pcap':self.args.pcap}
+                    'pcap':self.args.pcap,'pcap_status':self.pcap_status}
 
 
 def make_server(control,port=0):

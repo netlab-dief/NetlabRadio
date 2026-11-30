@@ -13,6 +13,7 @@ import argparse
 import ctypes as C
 import ctypes.util
 import dataclasses
+import functools
 import logging
 import math
 import os
@@ -109,6 +110,7 @@ def viterbi(soft, final_zero=False):
     return out
 
 
+@functools.lru_cache(maxsize=4)
 def interleaver(bpsc):
     n = 48 * bpsc
     k = np.arange(n)
@@ -260,7 +262,7 @@ class NeedSamples(Exception):
 
 class Receiver:
     """Chunk-safe STF detector, LTF LS channel estimate and pilot phase tracking."""
-    def __init__(self, sample_rate=10e6, threshold=0.72, chan_est=0, on_symbols=None):
+    def __init__(self, sample_rate=10e6, threshold=0.72, chan_est=0, on_symbols=None, keep_bad_fcs=False):
         self.rate = sample_rate
         self.threshold = threshold
         self.buffer = np.empty(0, np.complex64)
@@ -268,6 +270,9 @@ class Receiver:
         self.pending = False
         self.bad = 0
         self.good = 0
+        self.errors = {k:0 for k in ('ltf','signal','service','fcs','pilots')}
+        self.keep_bad_fcs = keep_bad_fcs
+        self.detected = 0
         self.chan_est = chan_est
         self.on_symbols = on_symbols
 
@@ -371,8 +376,6 @@ class Receiver:
         if np.any(clear[7:16]):
             raise BadFrame("SERVICE")
         psdu = np.packbits(clear[16:], bitorder="little").tobytes()
-        if not check_fcs(psdu):
-            raise BadFrame("FCS")
         return Frame(psdu, enc, self.timestamp+(t-192)/self.rate,
                      cfo*self.rate/(2*np.pi), float(snr)), end
 
@@ -390,16 +393,25 @@ class Receiver:
                     break
                 self.discard(max(0, hit-16))
                 self.pending = True
+                self.detected += 1
             try:
                 frame, end = self.decode()
             except NeedSamples:
                 break
-            except BadFrame:
+            except BadFrame as exc:
                 self.bad += 1
+                reason = str(exc)
+                key = 'ltf' if reason.startswith('LTF') else 'signal' if reason.startswith('SIGNAL') else 'pilots' if reason.startswith('Piloti') else 'service'
+                self.errors[key] += 1
                 self.discard(32)
                 continue
-            frames.append(frame)
-            self.good += 1
+            if check_fcs(frame.psdu):
+                frames.append(frame)
+                self.good += 1
+            else:
+                self.bad += 1
+                self.errors['fcs'] += 1
+                if self.keep_bad_fcs:frames.append(frame)
             self.discard(end)
         return frames
 
@@ -432,7 +444,9 @@ class ChannelEqualizer:
         safe = np.where(abs(self.h)>1e-12, self.h, 1e-12)
         ref = POLARITY[symbol%127] * np.array([1,1,1,-1])
         phases = np.unwrap(np.angle(spectrum[PILOT]/safe[PILOT]*ref))
-        slope,phase = np.polyfit(PILOT_K,phases,1)
+        # Symmetric pilot positions have zero mean: exact least-squares fit.
+        phase = phases.mean()
+        slope = np.dot(PILOT_K,phases) / 980.
         carriers = np.fft.fftfreq(64)*64
         corrected = spectrum*np.exp(-1j*(phase+slope*carriers))
         if self.algorithm == 2:
@@ -461,27 +475,52 @@ class ChannelEqualizer:
 class Pcap:
     """Radiotap PCAP, host epoch timestamps; frames include the FCS."""
     def __init__(self, path, frequency, sample_rate):
-        self.file = open(path, "wb")
+        requested = Path(path).expanduser().resolve()
+        self.path = requested
+        suffix = time.strftime('%Y%m%d_%H%M%S')
+        collision = 0
+        while True:
+            try:
+                self.file = self.path.open('xb')
+                break
+            except FileExistsError:
+                collision += 1
+                self.path = requested.with_name(f'{requested.stem}_{suffix}_{collision}{requested.suffix}')
         self.file.write(struct.pack("<IHHIIII",0xa1b2c3d4,2,4,0,0,65535,127))
+        self.file.flush()
+        self.frames = self.bad_fcs = 0
         self.frequency = frequency
         self.rate = sample_rate
+
+    def status(self):
+        return {'path':str(self.path),'frames':self.frames,'bad_fcs':self.bad_fcs,
+                'bytes':self.file.tell() if not self.file.closed else self.path.stat().st_size,
+                'active':not self.file.closed}
 
     def write(self, frame):
         # FLAGS (FCS present), RATE, CHANNEL. Radiotap channel has 2-byte alignment.
         mbps = RATES[frame.encoding][1] * self.rate / 80 / 1e6
-        flags = 0x10
+        bad_fcs = not check_fcs(frame.psdu)
+        flags = 0x10 | (0x40 if bad_fcs else 0)
         channel_flags = 0x40 | (0x100 if self.frequency >= 3e9 else 0x80)
         if self.rate == 10e6:
             channel_flags |= 0x4000  # Half-rate OFDM channel.
         elif self.rate == 5e6:
             channel_flags |= 0x8000  # Quarter-rate OFDM channel.
-        rt = struct.pack("<BBHIBBHH",0,0,14,0x0e,flags,round(mbps*2),
-                         round(self.frequency/1e6),channel_flags)
+        if self.rate in (5e6,10e6,20e6):
+            rt = struct.pack("<BBHIBBHH",0,0,14,0x0e,flags,round(mbps*2),
+                             round(self.frequency/1e6),channel_flags)
+        else:
+            # Custom sample clocks have no standard legacy Radiotap RATE value.
+            rt = struct.pack("<BBHIBxHH",0,0,14,0x0a,flags,
+                             round(self.frequency/1e6),channel_flags)
         packet = rt + frame.psdu
         usec = round(frame.timestamp*1e6)
         self.file.write(struct.pack("<IIII",usec//1000000,usec%1000000,len(packet),len(packet)))
         self.file.write(packet)
         self.file.flush()
+        self.frames += 1
+        self.bad_fcs += int(bad_fcs)
 
     def close(self):
         self.file.close()
@@ -553,6 +592,7 @@ class UHD:
                 name = "usrp_set_"+direction+"_"+what if not what.startswith("normalized") else "usrp_set_"+what
                 bind(name,H,D,Z)
             bind("usrp_get_"+direction+"_rate",H,Z,P(D))
+            bind("usrp_get_"+direction+"_bandwidth",H,Z,P(D))
             bind("usrp_set_"+direction+"_freq",H,P(TuneRequest),Z,P(TuneResult))
             bind("usrp_set_"+direction+"_antenna",H,C.c_char_p,Z)
             bind("usrp_get_"+direction+"_stream",H,P(StreamArgs),H)
@@ -576,6 +616,7 @@ class Radio:
     def __init__(self, args):
         self.api = UHD(args.uhd_library)
         self.handles = []
+        self.actual_bandwidth = {}
         self.usrp = H()
         self.api.call("usrp_make",C.byref(self.usrp),args.device.encode())
         self.handles.append(("usrp",self.usrp))
@@ -594,7 +635,7 @@ class Radio:
                 self.api.call("usrp_get_"+direction+"_rate",self.usrp,0,C.byref(actual))
                 if abs(actual.value-args.sample_rate)>1:
                     raise RuntimeError(f"Sample rate {direction} effettivo {actual.value}, richiesto {args.sample_rate}")
-                self.api.call("usrp_set_"+direction+"_bandwidth",self.usrp,args.sample_rate,0)
+                self.set_bandwidth(direction,args)
                 self.api.call("usrp_set_normalized_"+direction+"_gain",self.usrp,getattr(args,direction+"_gain"),0)
                 self.api.call("usrp_set_"+direction+"_antenna",self.usrp,getattr(args,direction+"_antenna").encode(),0)
                 req = TuneRequest(args.freq,77 if args.lo_offset else 65,args.freq-args.lo_offset,65,0,b"")
@@ -607,6 +648,7 @@ class Radio:
                 sa = StreamArgs(b"fc32",b"sc16",b"",channels,1)
                 self.api.call("usrp_get_"+direction+"_stream",self.usrp,C.byref(sa),streamer)
                 setattr(self,direction,streamer)
+            self.antennas = {'rx':args.rx_antenna,'tx':args.tx_antenna}
             self.rxmd = self.new_metadata("rx_metadata") if self.rx else None
             self.asyncmd = self.new_metadata("async_metadata") if self.tx else None
             self.txmd = {}
@@ -665,18 +707,31 @@ class Radio:
                 raise RuntimeError(f"UHD TX async error 0x{code.value:x}: {event}; burst not confirmed")
         raise RuntimeError("UHD TX: nessun BURST_ACK entro 1 secondo")
 
+    def set_bandwidth(self,direction,args):
+        requested=getattr(args,'rf_bandwidth',0)
+        target=requested if requested else min(56e6,max(200e3,args.sample_rate))
+        self.api.call('usrp_set_'+direction+'_bandwidth',self.usrp,target,0)
+        actual=D()
+        self.api.call('usrp_get_'+direction+'_bandwidth',self.usrp,0,C.byref(actual))
+        self.actual_bandwidth[direction]=actual.value
+        LOG.info('%s RF bandwidth requested %.6f MHz, actual %.6f MHz',direction.upper(),target/1e6,actual.value/1e6)
+
     def reconfigure(self, args, changed):
         """Called only with capture/decode/TX paused at block/burst boundaries."""
         for direction in ("rx","tx"):
             if not getattr(self,direction):
                 continue
+            if direction+'_antenna' in changed:
+                self.api.call('usrp_set_'+direction+'_antenna',self.usrp,getattr(args,direction+'_antenna').encode(),0)
+                self.antennas[direction] = getattr(args,direction+'_antenna')
             if "sample_rate" in changed:
                 self.api.call("usrp_set_"+direction+"_rate",self.usrp,args.sample_rate,0)
                 actual = D()
                 self.api.call("usrp_get_"+direction+"_rate",self.usrp,0,C.byref(actual))
                 if abs(actual.value-args.sample_rate)>1:
                     raise RuntimeError(f"Sample rate {direction} effettivo {actual.value}")
-                self.api.call("usrp_set_"+direction+"_bandwidth",self.usrp,args.sample_rate,0)
+            if {"sample_rate","rf_bandwidth"} & changed:
+                self.set_bandwidth(direction,args)
             if direction+"_gain" in changed:
                 self.api.call("usrp_set_normalized_"+direction+"_gain",self.usrp,getattr(args,direction+"_gain"),0)
             if {"freq","lo_offset"} & changed:
@@ -707,7 +762,7 @@ def run(args, control=None):
     stop = control.stop_event if control is not None else threading.Event()
     failures = queue.Queue()
     iq_queue = queue.Queue(maxsize=args.queue_blocks)
-    counters = dict(rx=0,tx=0,overflow=0,dropped=0,crc_or_sync=0)
+    counters = dict(rx=0,tx=0,overflow=0,dropped=0,crc_or_sync=0,detected=0,ltf=0,signal=0,service=0,fcs=0,pilots=0,decode_ms=0,decode_load=0)
     if threading.current_thread() is threading.main_thread():
         for sig in (signal.SIGINT,signal.SIGTERM):
             signal.signal(sig,lambda *_: stop.set())
@@ -737,10 +792,13 @@ def run(args, control=None):
             LOG.warning("Numba unavailable: using the slower NumPy decoder. To accelerate: python -m pip install numba")
         if radio.rx:
             pcap = Pcap(args.pcap,args.freq,args.sample_rate)
+            LOG.info('PCAP: %s',pcap.path)
+            if control is not None:control.capture_status(pcap.status())
             udp_out = socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
             sockets.append(udp_out)
             receiver = Receiver(args.sample_rate,args.threshold,getattr(args,"chan_est",0),
-                                control.symbols if control is not None else None)
+                                control.symbols if control is not None else None,
+                                keep_bad_fcs=getattr(args,'save_bad_fcs',False))
             def capture():
                 discontinuity = False
                 while not stop.is_set():
@@ -775,8 +833,15 @@ def run(args, control=None):
                             continue
                         if gap:
                             receiver.reset()
-                        for frame in receiver.feed(iq,ts):
+                        started = time.perf_counter()
+                        frames = receiver.feed(iq,ts)
+                        elapsed = time.perf_counter()-started
+                        counters['decode_ms'] = round(elapsed*1000,2)
+                        counters['decode_load'] = round(elapsed*args.sample_rate/max(len(iq),1),2)
+                        for frame in frames:
                             pcap.write(frame)
+                            if control is not None:control.capture_status(pcap.status())
+                            if not check_fcs(frame.psdu):continue
                             # Original PHY output: MAC header retained, FCS stripped.
                             data = frame.psdu[:-4]
                             if args.rx_payload_only:
@@ -790,6 +855,8 @@ def run(args, control=None):
                                 control.frame(frame)
                             LOG.info("RX %d B enc=%d CFO=%.0f Hz SNR~%.1f dB",len(data),frame.encoding,frame.cfo_hz,frame.snr_db)
                         counters["crc_or_sync"] = receiver.bad
+                        counters['detected'] = receiver.detected
+                        counters.update(receiver.errors)
             radio.command(True)
             start(capture)
             start(decode_worker)
@@ -818,6 +885,7 @@ def run(args, control=None):
         LOG.info("Mode %s, %.3f MHz, %.1f MS/s; Ctrl-C to stop",args.mode,args.freq/1e6,args.sample_rate/1e6)
         LOG.info("UDP TX %s:%d -> radio; radio -> UDP %s:%d; PCAP %s",args.tx_host,args.tx_port,args.rx_host,args.rx_port,args.pcap)
         if control is not None:
+            control.radio_info(radio)
             control.ready()
         next_log = time.monotonic()+5
         while not stop.wait(0.1):
@@ -832,12 +900,13 @@ def run(args, control=None):
                     if changed:
                         reconfiguring.set()
                         with capture_lock,decode_lock,tx_lock:
-                            reset = bool(changed & {"freq","sample_rate","lo_offset","chan_est"})
+                            reset = bool(changed & {"freq","sample_rate","rf_bandwidth","lo_offset","chan_est","rx_antenna"})
                             if radio.rx and reset:
                                 radio.command(False)
                             for k,v in settings.items():
                                 setattr(args,k,v)
                             radio.reconfigure(args,changed)
+                            if radio.rx:receiver.keep_bad_fcs = args.save_bad_fcs
                             if radio.rx and reset:
                                 while not iq_queue.empty():
                                     try:
@@ -850,6 +919,7 @@ def run(args, control=None):
                                 pcap.frequency,pcap.rate = args.freq,args.sample_rate
                                 radio.command(True)
                         reconfiguring.clear()
+                        control.radio_info(radio)
                         control.applied(settings,reset)
             if time.monotonic()>=next_log:
                 LOG.info("Contatori %s; coda IQ %d/%d",counters,iq_queue.qsize(),args.queue_blocks)
@@ -870,9 +940,11 @@ def run(args, control=None):
             radio.close()
             if pcap:
                 pcap.close()
+                if control is not None:control.capture_status(pcap.status())
             for s in sockets:
                 s.close()
         LOG.info("Contatori finali %s",counters)
+        if control is not None:control.stats(counters,iq_queue.qsize())
     if not failures.empty():
         raise RuntimeError("Worker fallito") from failures.get()
 
@@ -929,13 +1001,14 @@ def main():
     p.add_argument("--gui-port",type=int,default=0,help="Local HTTP port; 0 selects an available port")
     p.add_argument("--mode",choices=("rx","tx","trx"),default="trx")
     p.add_argument("--freq",type=float,default=5860e6)
-    p.add_argument("--sample-rate",type=float,choices=(5e6,10e6,20e6),default=10e6)
+    p.add_argument("--sample-rate",type=float,default=10e6,help="Sample rate in S/s: 62500..61.44e6; hardware must accept it")
+    p.add_argument("--rf-bandwidth",type=float,default=0,help="Analog RF filter bandwidth in Hz: 0=auto, otherwise 200e3..56e6")
     p.add_argument("--device",default="type=b200")
     p.add_argument("--uhd-library")
     p.add_argument("--rx-gain",type=float,default=0.75,help="Normalized gain, 0..1")
     p.add_argument("--tx-gain",type=float,default=1.0,help="Normalized gain, 0..1")
-    p.add_argument("--rx-antenna",default="RX2",help="RX2 for simultaneous RX/TX on the B200")
-    p.add_argument("--tx-antenna",default="TX/RX")
+    p.add_argument("--rx-antenna",choices=('RX2','TX/RX'),default="RX2",help="Receive connector: match the physical antenna; TX uses TX/RX")
+    p.add_argument("--tx-antenna",choices=('TX/RX',),default="TX/RX")
     p.add_argument("--lo-offset",type=float,default=0)
     p.add_argument("--encoding",type=int,choices=range(8),default=3)
     p.add_argument("--chan-est",type=int,choices=range(4),default=0)
@@ -952,9 +1025,16 @@ def main():
     p.add_argument("--rx-port",type=int,default=51001)
     p.add_argument("--rx-payload-only",action="store_true")
     p.add_argument("--pcap",default="ieee80211p_rx.pcap")
+    p.add_argument("--save-bad-fcs",action='store_true',help='Also save reconstructed bad-FCS frames, marked in Radiotap; never forwarded over UDP')
     p.add_argument("--block-size",type=int,default=65536)
     p.add_argument("--queue-blocks",type=int,default=32)
     args = p.parse_args()
+    if not math.isfinite(args.freq) or not 70e6<=args.freq<=6e9:
+        p.error('freq must be between 70e6 and 6e9 Hz')
+    if not math.isfinite(args.sample_rate) or not 62500<=args.sample_rate<=61.44e6:
+        p.error('sample-rate must be between 62500 and 61.44e6 S/s')
+    if not math.isfinite(args.rf_bandwidth) or (args.rf_bandwidth!=0 and not 200e3<=args.rf_bandwidth<=56e6):
+        p.error('rf-bandwidth must be 0 (auto), or 200e3..56e6 Hz')
     for name in ("rx_gain","tx_gain"):
         if not 0<=getattr(args,name)<=1:
             p.error("gain must be between 0 and 1")

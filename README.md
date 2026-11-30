@@ -5,6 +5,52 @@ browser GUI. It does not import GNU Radio, gr-foo, gr-ieee802-11, Gqrx or
 gr-fosphor. Numba is optional and accelerates Viterbi decoding; the launcher
 attempts to install it once.
 
+## Manual frequency and bandwidth controls
+
+The GUI now accepts numeric radio settings, with the original channel and
+5/10/20 MS/s preset menus retained as shortcuts:
+
+| GUI field | Unit | Accepted input |
+|---|---|---|
+| `Frequenza` | MHz | 70..6000, including values outside the preset channels |
+| `Sample rate` | MS/s | 0.0625..61.44, subject to actual UHD/device support |
+| `Filtro RF` | MHz | 0 = automatic, or 0.2..56 for the analog filter |
+
+Use **Applica frequenza e banda**, press Enter, or leave a numeric field to
+apply an edit. Radio settings are not submitted for every partially typed
+number. The applied-settings line shows the active center/sample rate, plus
+the RX/TX analog bandwidth read back from UHD when hardware is available.
+Existing presets remain available. Spectrum and waterfall always span
+`center ± sample_rate/2`; changing the RF filter does not change that X axis.
+
+The sample rate and analog RF filter bandwidth are different parameters.
+With filter value 0, the requested analog bandwidth follows the sample rate,
+clamped to 0.2..56 MHz. A narrower analog filter attenuates frequencies outside
+its passband while leaving the sampled frequency interval unchanged. UHD may
+coerce the analog bandwidth; the GUI reports the hardware readback. If UHD
+cannot realize the requested sample rate within 1 S/s, the modem stops and
+reports both values rather than plotting samples on an incorrect axis.
+
+The input limits are application bounds, not a guarantee that every possible
+combination works on every device, USB connection or clock configuration.
+Larger sample rates increase USB and CPU load. A custom rate changes the OFDM
+symbol timing as well as the spectrum span; it does not automatically resample
+an external IEEE 802.11 signal. 802.11p uses 10 MS/s; the existing 5/20 MS/s
+presets remain available. Other rates are primarily useful for spectrum
+observation or deliberately matching another nonstandard waveform.
+PCAP omits the legacy RATE field at nonstandard sample rates rather than
+reporting a misleading or out-of-range standard PHY bitrate.
+
+Equivalent command-line settings are in Hz/S/s:
+
+```sh
+./avvia.command --freq 433920000 --sample-rate 2400000 --rf-bandwidth 1500000
+```
+
+References for the B200 hardware bounds:
+[Ettus B200/B210 knowledge base](https://kb.ettus.com/B200/B210/B200mini/B205mini)
+and [UHD B2x0 manual](https://files.ettus.com/manual/page_usrp_b200.html).
+
 ## Waterfall spectrogram
 
 The **Spettrogramma waterfall** checkbox shows a spectrogram below the spectrum
@@ -75,10 +121,10 @@ those in `SDR/ieee80211p.py`:
 | Element | Implementation |
 |---|---|
 | `tx_gain` | Slider and numeric value, 0..1, step 0.01, default 1 |
-| `samp_rate` | 5 / 10 / 20 MHz, default 10 |
+| `samp_rate` | Numeric MS/s input; 5 / 10 / 20 presets retained, default 10 |
 | `lo_offset` | 0 / 6000000 / 11000000 Hz |
 | RX `gain` | Slider and numeric value, 0..1, step 0.01, default 0.75 |
-| `freq` | The same 67 values and channel/frequency/11a-g-p labels |
+| `freq` | Numeric MHz input, plus the same 67 channel/frequency/11a-g-p presets |
 | `encoding` | The same eight BPSK, QPSK, 16QAM and 64QAM radio buttons |
 | `chan_est` | LS / LMS / Linear Comb / STA, connected to the decoder |
 | Constellation | Latest 480 samples from the 48 data subcarriers, blue, I/Q axes −2..+2, 100 ms refresh |
@@ -101,7 +147,7 @@ Configuration is not changed while a thread is using the same radio path.
 A UHD error stops the modem and is displayed in the GUI.
 
 Stop (`Ferma`) stops RX/TX; Start (`Avvia`) reopens the radio. Each new capture
-reopens the PCAP file for writing, overwriting it. Closing the browser tab alone
+opens a new capture; an existing filename receives a timestamp/collision suffix. Closing the browser tab alone
 does not terminate the server: use Stop, or press Ctrl-C in the terminal to
 close the application as well.
 
@@ -222,6 +268,31 @@ Do not install a PyPI package named `uhd`: the application uses the C library
 installed by Homebrew directly. Its path can be specified with
 `--uhd-library /path/to/libuhd.dylib` or `UHD_LIBRARY`.
 
+
+## Capture and receive diagnostics
+
+The GUI reports the actual absolute capture path, flushed bytes, saved frames
+and open/closed status. The 24-byte header is flushed immediately, even without
+received frames. Existing files are never overwritten; a new timestamp/collision
+suffix is selected atomically if the requested filename already exists.
+
+Enable **Salva anche FCS errati** or pass `--save-bad-fcs` to retain reconstructed
+frames with invalid CRC. Their original checksum bytes are preserved and the
+Radiotap BADFCS flag is set. Only valid-FCS frames are forwarded over UDP.
+Unreconstructible PHY data cannot be represented as an 802.11 frame.
+
+Counters distinguish STF detections, LTF acquisition failures, SIGNAL errors,
+SERVICE errors, pilot failures and invalid FCS. Failed acquisition attempts are
+not counts of unique transmitted packets. Overflow and lost-block counters
+identify missing samples. Decoder milliseconds and load are measured per IQ
+block; load above 1 means processing that block took longer than its sample
+duration. These values fluctuate and do not establish end-to-end capacity.
+The footer also reports the selected connectors and whether Numba is active.
+
+For a standard 10 MHz 802.11p signal, select **10 MS/s**. Arbitrary sample rates
+change the decoder's symbol clock; this app does not resample to a separate
+10 MS/s demodulator. Narrowing the analog RF filter can remove useful carriers.
+
 ## Connections and formats
 
 | Path | Behavior |
@@ -230,7 +301,7 @@ installed by Homebrew directly. Its path can be specified with
 | B200 → UDP `127.0.0.1:51001` | Complete MPDU including the MAC header, without FCS, matching the original flowgraph's PHY→UDP connection |
 | B200 → `ieee80211p_rx.pcap` | Frames with FCS and a Radiotap header, readable in Wireshark |
 
-The PCAP file is overwritten on each start. Use `--pcap different-name.pcap`
+Existing PCAPs are preserved on each start. Use `--pcap different-name.pcap`
 to preserve earlier captures. RX log lines report CFO and an SNR estimate;
 these are not calibrated RSSI measurements.
 
@@ -247,7 +318,10 @@ generate traffic in the connected chain: the actual input is UDP.
 For simultaneous RX and TX, connect the RX antenna to **RX2** and the TX antenna
 to **TX/RX**. The original flowgraph also selected TX/RX for reception; this
 application defaults to RX2 to keep both paths available. For receive-only
-operation, `--mode rx --rx-antenna TX/RX` can be used.
+operation, `--mode rx --rx-antenna TX/RX` can be used. The GUI now exposes
+**Porta RX** (RX2 or TX/RX) and **Porta TX** (TX/RX only). RX connector changes
+stop the RX stream, clear queued samples and reset synchronization before
+restarting. TX/RX is the only supported B200 transmit connector.
 
 ```sh
 ./avvia.command --freq 5890000000 --encoding 0 --rx-gain 0.75 --tx-gain 0.5
@@ -301,7 +375,7 @@ and CRC32 FCS. All eight legacy encodings from the flowgraph are supported.
 | 6 | 64-QAM | 2/3 | 24 |
 | 7 | 64-QAM | 3/4 | 27 |
 
-The sample rate can be 5, 10 or 20 MS/s; FFT/CP sizes remain unchanged and symbol
+The sample rate presets are 5, 10 or 20 MS/s, with custom input also available; FFT/CP sizes remain unchanged and symbol
 durations scale accordingly. 802.11p corresponds to 10 MS/s. TX and RX share one
 center frequency. Implemented equalizers are LS, decision-directed LMS
 (alpha 0.5), pilot-based Linear Comb (alpha 0.2) and STA (alpha 0.5, beta 2),
