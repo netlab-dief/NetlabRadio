@@ -79,6 +79,30 @@ time-frequency measurement. Color levels are digital, not calibrated dBm.
 Changing the center frequency, sample rate or FFT grid, or resetting the
 receiver, clears the history to avoid mixing incompatible frequency axes.
 
+### Interactive 3D spectrogram
+
+Click **Apri spettrogramma 3D** below the waterfall controls to open a resizable
+3D window. The surface shows RF frequency in MHz, time relative to the latest
+FFT, and digital level in dBFS/bin as both height and color. Drag the surface
+to rotate it; use the mouse wheel or the **+ / −** buttons to zoom.
+**Ripristina vista** resets the camera; **Chiudi** or Escape closes the window.
+
+The window has its own **5 / 10 / 30 s** duration and **Min / Max dBFS/bin**
+range. Heights outside this range are clipped. **Pausa 3D** freezes its data
+and frequency axis while still allowing rotation, zoom and scale changes.
+The radio and 2D plots continue running. **Pausa ampiezza** also freezes 3D.
+The 3D window continues receiving FFTs when the 2D waterfall is hidden or paused.
+After resuming, it retrieves the backend's available history (up to 30 seconds).
+A retune or acquisition reset clears live history; a paused view keeps its
+snapshot until resumed.
+
+Rendering is entirely local, with no added packages or external assets. It runs
+only while the window is open, at up to about five updates per second, and
+reduces frequency data to at most 128 columns using peak pooling. Time gaps
+over 350 ms are left disconnected. This is the same monitoring FFT history as
+the 2D waterfall, with the same timing and calibration limitations; it is not
+a continuous spectrogram of every IQ sample.
+
 ## Getting started (macOS)
 
 For Linux installation, USB permissions, firmware images and launch commands,

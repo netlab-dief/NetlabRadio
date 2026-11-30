@@ -17,6 +17,8 @@ fieldset{border:1px solid #b8b8b8;border-radius:5px;padding:9px 12px;margin:7px 
 .signal-panel{border-top:1px solid #bbb;margin-top:16px;padding-top:10px}.signal-panel h2{font-size:15px;margin:0 0 10px}.signal-panel .plot-box{height:230px}.signal-panel .history-box{height:185px}.signal-levels{display:flex;gap:10px;flex-wrap:wrap;margin:9px 0;font-variant-numeric:tabular-nums}.signal-levels span{background:#fff;border:1px solid #ccc;border-radius:4px;padding:7px 10px}.signal-levels span.warning{background:#ffdfcc;color:#862b00;border-color:#d99b72}.signal-note{font-size:11px;color:#555;line-height:1.6;margin:5px 0 8px}
 .signal-panel .waterfall-box{height:330px}.waterfall-controls{flex-wrap:wrap}.waterfall-controls input[type=number]{width:75px}.color-key{display:flex;align-items:center;gap:10px;font-size:11px;color:#555;margin:5px 0 10px}.color-gradient{height:12px;flex:1;background:linear-gradient(to right,#080c20,#153bb5,#00c9eb,#19d57c,#f7ed35,#f35a20,#fff6df)}
 details{margin-top:8px}pre{font:11px ui-monospace,monospace;background:#fafafa;border:1px solid #ccc;padding:10px;max-height:180px;overflow:auto;white-space:pre-wrap}.metric{font-variant-numeric:tabular-nums}#pending{color:#745712;margin-left:8px}
+.spectrogram-window{position:fixed;inset:0;width:min(1150px,96vw);height:min(780px,94vh);padding:18px;border:1px solid #32455f;border-radius:14px;background:#0b1220;color:#dbe7f7;box-shadow:0 24px 90px #0009;resize:both;overflow:auto}
+.spectrogram-window::backdrop{background:#02071299;backdrop-filter:blur(4px)}.spectrogram-window h2{font-size:18px;margin:0 auto 0 0}.spectrogram-window .toolbar{padding-bottom:14px}.spectrogram-window button,.spectrogram-window select,.spectrogram-window input[type=number]{background:#17243a;color:#e0ecff;border-color:#3b506d}.spectrogram-window input[type=number]{width:72px}.spectrogram-window .plot-tools{flex-wrap:wrap;gap:12px}.spectrogram-window .scene{height:calc(100% - 190px);min-height:240px;margin-top:12px}.spectrogram-window canvas{touch-action:none;cursor:grab}.spectrogram-window canvas:active{cursor:grabbing}.spectrogram-window p{font-size:12px;color:#a6bbd6;line-height:1.6;margin:8px 0}.spectrogram-window .color-key,.spectrogram-window .plot-tools span{color:#b8cbe3}
 @media(max-width:650px){body{padding:8px}.slider-row{grid-template-columns:75px 75px 1fr;gap:7px}.toolbar{flex-wrap:wrap}fieldset .radios{gap:13px}.plot-box{height:320px}.hint{margin-left:0}.plot-tools{flex-wrap:wrap}}
 </style>
 <main>
@@ -44,6 +46,7 @@ details{margin-top:8px}pre{font:11px ui-monospace,monospace;background:#fafafa;b
 <div class="signal-levels"><span id="rms_level">RMS: —</span><span id="peak_level">Picco: —</span><span id="full_scale">Fondo scala I/Q: —</span></div>
 <div class="plot-box"><canvas id="amplitude" aria-label="Spettro ricevuto centrato sulla frequenza radio selezionata"></canvas></div>
 <div class="plot-tools waterfall-controls"><label><input id="show_waterfall" type="checkbox" checked>Spettrogramma waterfall</label><label><input id="waterfall_freeze" type="checkbox">Pausa waterfall</label><label for="waterfall_seconds">Durata:</label><select id="waterfall_seconds"><option value="5">5 s</option><option value="10" selected>10 s</option><option value="30">30 s</option></select><label for="waterfall_min">Min dBFS/bin:</label><input id="waterfall_min" type="number" min="-160" max="19" step="5" value="-100"><label for="waterfall_max">Max:</label><input id="waterfall_max" type="number" min="-159" max="20" step="5" value="-20"><span id="waterfall_status">In attesa di FFT</span></div>
+<div class="plot-tools"><button id="open_spectrogram3d">Apri spettrogramma 3D</button><span>Superficie interattiva · frequenza / tempo / livello</span></div>
 <div id="waterfall_panel"><div class="plot-box waterfall-box"><canvas id="waterfall" aria-label="Spettrogramma waterfall: frequenza RF orizzontale, tempo verticale e livello rappresentato dal colore"></canvas></div><div class="color-key"><span id="waterfall_low_label">−100 dBFS/bin</span><div class="color-gradient" aria-hidden="true"></div><span id="waterfall_high_label">−20 dBFS/bin</span></div><p class="signal-note">Le FFT più recenti sono in alto. Colori chiari indicano livelli più alti; gli intervalli senza FFT sono scuri. Frequenza orizzontale fissa sul centro banda selezionato. La scala colore non indica dBm calibrati.</p></div>
 <div class="plot-box history-box" id="history_box" hidden><canvas id="level_history" aria-label="Andamento RMS e picco, finestra fissa da zero a dieci secondi"></canvas></div>
 <p class="signal-note" id="signal_note">Spettro FFT degli IQ ricevuti, centrato sulla frequenza radio selezionata. L’asse X è la frequenza RF in MHz, non il tempo. Livelli digitali per bin FFT: non sono dBm calibrati.</p>
@@ -54,6 +57,13 @@ details{margin-top:8px}pre{font:11px ui-monospace,monospace;background:#fafafa;b
 <div class="footer"><div id="counts" class="metric">RX 0 · TX 0 · Overflow 0 · Blocchi persi 0</div><div id="frame" class="metric">In attesa di simboli OFDM ricevuti.</div><div id="paths"></div></div>
 <details><summary>Log</summary><pre id="logs"></pre></details>
 </main>
+<dialog id="spectrogram3d_window" class="spectrogram-window" aria-labelledby="spectrogram3d_title">
+<div class="toolbar"><h2 id="spectrogram3d_title">Spettrogramma 3D</h2><button id="reset_spectrogram3d">Ripristina vista</button><button id="close_spectrogram3d" aria-label="Chiudi spettrogramma 3D">Chiudi</button></div>
+<div class="plot-tools"><label><input id="spectrogram3d_freeze" type="checkbox">Pausa 3D</label><label>Durata: <select id="spectrogram3d_seconds"><option value="5">5 s</option><option value="10" selected>10 s</option><option value="30">30 s</option></select></label><label>Min dBFS/bin: <input id="spectrogram3d_min" type="number" min="-160" max="19" value="-100" step="5"></label><label>Max: <input id="spectrogram3d_max" type="number" min="-159" max="20" value="-20" step="5"></label><span id="spectrogram3d_status" role="status">In attesa di FFT</span></div>
+<div class="scene"><canvas id="spectrogram3d" aria-label="Superficie 3D dello spettrogramma: frequenza RF, tempo e livello digitale"></canvas></div>
+<div class="color-key"><span id="spectrogram3d_low">−100 dBFS/bin</span><div class="color-gradient" aria-hidden="true"></div><span id="spectrogram3d_high">−20 dBFS/bin</span></div>
+<p>Trascina per ruotare · rotella o pulsanti per lo zoom <button id="spectrogram3d_zoom_out" aria-label="Riduci zoom">−</button> <button id="spectrogram3d_zoom_in" aria-label="Aumenta zoom">+</button> · Esc per chiudere.<br>Altezza e colore = livello digitale; tempo relativo all’ultima FFT. Le interruzioni restano vuote. La pausa ampiezza ferma anche questa vista. Livelli non calibrati in dBm.</p>
+</dialog>
 <script>
 'use strict';
 const metadata=__GUI_METADATA__;
@@ -62,6 +72,7 @@ let initialized=false,busy=false,editTimer=null,version=-1,points=[],lastState=n
 let signalData=null,signalVersion=-1;
 let waterfallRows=[],waterfallEpoch=null,waterfallCursor=0,waterfallCenter=null,waterfallRate=null,waterfallBusy=false;
 const waterfallRaster=document.createElement('canvas');
+let waterfallDisplay={rows:[],center:null,rate:null};
 const names=['tx_gain','sample_rate','rf_bandwidth','lo_offset','rx_gain','freq','encoding','chan_est','pdu_length','interval','rx_antenna','tx_antenna','save_bad_fcs'];
 const antennaFields=new Set(['rx_antenna','tx_antenna']);
 const mhzFields=new Set(['sample_rate','rf_bandwidth','freq']);
@@ -129,18 +140,20 @@ function waterfallColor(t){
 function drawWaterfall(){
  const shown=$('show_waterfall').checked;$('waterfall_panel').hidden=!shown;
  if(!shown)return;
+ if(!$('waterfall_freeze').checked&&!$('amplitude_freeze').checked)waterfallDisplay={rows:waterfallRows.slice(),center:waterfallCenter,rate:waterfallRate};
+ const displayRows=waterfallDisplay.rows;
  const seconds=Number($('waterfall_seconds').value),low=Number($('waterfall_min').value),high=Number($('waterfall_max').value);
  if(!Number.isFinite(low)||!Number.isFinite(high)||low>=high){$('waterfall_status').textContent='La scala richiede Min < Max';return;}
- const center=waterfallCenter??lastState?.applied?.freq??5860e6,rate=waterfallRate??lastState?.applied?.sample_rate??10e6;
+ const center=waterfallDisplay.center??lastState?.applied?.freq??5860e6,rate=waterfallDisplay.rate??lastState?.applied?.sample_rate??10e6;
  const chart=chartFrame('waterfall',(center-rate/2)/1e6,(center+rate/2)/1e6,-seconds,0,'Frequenza RF (MHz)','Tempo prima dell’ultima FFT (s)');
  const {c,left,top,pw,ph,px}=chart;
- const columns=waterfallRows.length?waterfallRows[waterfallRows.length-1].levels.length:512,rows=Math.max(1,Math.round(ph));
+ const columns=displayRows.length?displayRows[displayRows.length-1].levels.length:512,rows=Math.max(1,Math.round(ph));
  waterfallRaster.width=columns;waterfallRaster.height=rows;
  const rc=waterfallRaster.getContext('2d'),img=rc.createImageData(columns,rows);
  for(let i=0;i<img.data.length;i+=4){img.data[i]=8;img.data[i+1]=12;img.data[i+2]=32;img.data[i+3]=255;}
  const colors=Array.from({length:361},(_,v)=>waterfallColor((-160+v*.5-low)/(high-low)));
- const newest=waterfallRows.length?waterfallRows[waterfallRows.length-1].time_s:0;
- for(const row of waterfallRows){
+ const newest=displayRows.length?displayRows[displayRows.length-1].time_s:0;
+ for(const row of displayRows){
   const age=newest-row.time_s;if(age<0||age>=seconds||row.levels.length!==columns)continue;
   const start=Math.floor(age/seconds*rows),end=Math.min(rows,Math.max(start+1,Math.ceil((age+.1)/seconds*rows)));
   for(let y=start;y<end;y++)for(let x=0;x<columns;x++){
@@ -152,10 +165,10 @@ function drawWaterfall(){
  c.save();c.strokeStyle='rgba(255,255,255,.55)';c.setLineDash([4,4]);c.beginPath();c.moveTo(px(center/1e6),top);c.lineTo(px(center/1e6),top+ph);c.stroke();c.restore();
  $('waterfall_low_label').textContent=`${low} dBFS/bin`;$('waterfall_high_label').textContent=`${high} dBFS/bin`;
  $('waterfall').setAttribute('aria-label',`Spettrogramma waterfall centrato a ${(center/1e6).toFixed(3)} MHz, ultimi ${seconds} secondi`);
- $('waterfall_status').textContent=$('waterfall_freeze').checked||$('amplitude_freeze').checked?'Waterfall in pausa':waterfallRows.length?`${waterfallRows.length} FFT nello storico · nuove in alto`:'In attesa di FFT';
+ $('waterfall_status').textContent=$('waterfall_freeze').checked||$('amplitude_freeze').checked?'Waterfall in pausa':displayRows.length?`${displayRows.length} FFT nello storico · nuove in alto`:'In attesa di FFT';
 }
 async function pollWaterfall(){
- if(waterfallBusy||!$('show_waterfall').checked||$('waterfall_freeze').checked||$('amplitude_freeze').checked)return;
+ if(waterfallBusy||$('amplitude_freeze').checked||(!($('show_waterfall').checked&&!$('waterfall_freeze').checked)&&!spectrogram3dLive()))return;
  waterfallBusy=true;
  try{
   const r=await fetch(`/api/waterfall?after=${waterfallCursor}`,{cache:'no-store'});if(!r.ok)throw Error(`HTTP ${r.status}`);const data=await r.json();
@@ -163,8 +176,9 @@ async function pollWaterfall(){
   waterfallCenter=data.center_hz;waterfallRate=data.sample_rate_hz;
   waterfallRows.push(...data.rows);waterfallCursor=data.latest_seq;
   if(waterfallRows.length){const newest=waterfallRows[waterfallRows.length-1].time_s;waterfallRows=waterfallRows.filter(row=>newest-row.time_s<=30).slice(-300);}
-  drawWaterfall();
- }catch(e){$('waterfall_status').textContent=`Waterfall: ${e.message}`;}finally{waterfallBusy=false;}
+  if(!$('waterfall_freeze').checked)drawWaterfall();
+  updateSpectrogram3d();
+ }catch(e){$('waterfall_status').textContent=`Waterfall: ${e.message}`;if(spectrogram3dLive())$('spectrogram3d_status').textContent=`FFT: ${e.message}`;}finally{waterfallBusy=false;}
 }
 function drawSignal(){
  const last=signalData?.latest,db=$('amplitude_scale').value==='dbfs';
@@ -247,6 +261,100 @@ async function poll(){
  }catch(e){$('status').textContent='Server non raggiungibile';$('error').textContent=e.message;}
  finally{busy=false;}
 }
+// The 3D view shares the incremental FFT feed; no extra radio work or network assets.
+let scene3d={yaw:-.55,pitch:.65,zoom:1,rows:[],center:null,rate:null,epoch:null,lastDraw:0};
+let scene3dFrame=0,scene3dTimer=0;
+const dialog3d=$('spectrogram3d_window'),canvas3d=$('spectrogram3d');
+function spectrogram3dLive(){return dialog3d.open&&!$('spectrogram3d_freeze').checked;}
+function updateSpectrogram3d(){
+ if(!spectrogram3dLive()||$('amplitude_freeze').checked)return;
+ // Retain this snapshot while paused, including its frequency axis after a retune.
+ scene3d.rows=waterfallRows.slice();scene3d.center=waterfallCenter;scene3d.rate=waterfallRate;scene3d.epoch=waterfallEpoch;
+ queueSpectrogram3d();
+}
+function queueSpectrogram3d(immediate=false){
+ if(!dialog3d.open)return;
+ clearTimeout(scene3dTimer);
+ const delay=immediate?0:Math.max(0,200-(performance.now()-scene3d.lastDraw));
+ scene3dTimer=setTimeout(()=>{cancelAnimationFrame(scene3dFrame);scene3dFrame=requestAnimationFrame(drawSpectrogram3d);},delay);
+}
+function drawSpectrogram3d(){
+ if(!dialog3d.open)return;
+ scene3d.lastDraw=performance.now();
+ const low=Number($('spectrogram3d_min').value),high=Number($('spectrogram3d_max').value),seconds=Number($('spectrogram3d_seconds').value);
+ if(!$('spectrogram3d_min').value.trim()||!$('spectrogram3d_max').value.trim()||!Number.isFinite(low)||!Number.isFinite(high)||low>=high){$('spectrogram3d_status').textContent='La scala richiede Min < Max';return;}
+ const rect=canvas3d.getBoundingClientRect(),w=Math.max(240,rect.width),h=Math.max(240,rect.height),dpr=Math.min(window.devicePixelRatio||1,2);
+ canvas3d.width=Math.round(w*dpr);canvas3d.height=Math.round(h*dpr);
+ const c=canvas3d.getContext('2d');c.scale(dpr,dpr);
+ const bg=c.createLinearGradient(0,0,0,h);bg.addColorStop(0,'#111f35');bg.addColorStop(1,'#070d18');c.fillStyle=bg;c.fillRect(0,0,w,h);
+ const cy=Math.cos(scene3d.yaw),sy=Math.sin(scene3d.yaw),cp=Math.cos(scene3d.pitch),sp=Math.sin(scene3d.pitch),scale=Math.min(w/4.8,h/3.7)*scene3d.zoom;
+ // Rotate the frequency/time plane, then elevate the camera above it.
+ const project=(x,y,z)=>{const u=cy*x-sy*y,v=sy*x+cy*y;return [w*.5+u*scale,h*.52+(v*sp-(z-.65)*cp)*scale,v*cp+z*sp];};
+ const line=(a,b,color,width=1)=>{const p=project(...a),q=project(...b);c.strokeStyle=color;c.lineWidth=width;c.beginPath();c.moveTo(p[0],p[1]);c.lineTo(q[0],q[1]);c.stroke();};
+ const label=(text,x,y,z,color='#9fb7d5')=>{const p=project(x,y,z);c.fillStyle=color;c.fillText(text,p[0],p[1]);};
+ const center=scene3d.center??lastState?.applied?.freq??5860e6,rate=scene3d.rate??lastState?.applied?.sample_rate??10e6;
+ c.font='11px -apple-system, sans-serif';c.textAlign='center';
+ for(let i=0;i<=4;i++){
+  const t=i/4;line([-1.5+3*t,-1,0],[-1.5+3*t,1,0],'#263952');line([-1.5,-1+2*t,0],[1.5,-1+2*t,0],'#263952');
+  label(((center+rate*(t-.5))/1e6).toFixed(2),-1.5+3*t,-1.16,0);
+  label((-seconds*t).toFixed(1)+' s',1.72,-1+2*t,0);
+  line([-1.5,1,t*1.6],[-1.43,1,t*1.6],'#a3b9d5');label((low+(high-low)*t).toFixed(0),-1.75,1,t*1.6);
+ }
+ line([-1.5,-1,0],[1.5,-1,0],'#8ca6c9');line([1.5,-1,0],[1.5,1,0],'#8ca6c9');line([-1.5,1,0],[-1.5,1,1.6],'#8ca6c9');
+ label('Frequenza RF (MHz)',0,-1.43,0,'#e0edff');label('Tempo',1.85,.1,0,'#e0edff');label('dBFS/bin',-1.6,1,1.85,'#e0edff');
+ const newest=scene3d.rows.at(-1)?.time_s??0;
+ const visible=scene3d.rows.filter(r=>newest-r.time_s>=0&&newest-r.time_s<=seconds);
+ // Pool frequency bins to retain narrow peaks; bound the surface at 128 x 300.
+ const mesh=visible.map(row=>{
+  const group=Math.max(1,Math.ceil(row.levels.length/128)),vertices=[];
+  for(let start=0;start<row.levels.length;start+=group){
+   const end=Math.min(row.levels.length,start+group),code=Math.max(...row.levels.slice(start,end));
+   const level=-160+code*.5,t=Math.max(0,Math.min(1,(level-low)/(high-low)));
+   const x=-1.5+3*(start+(end-start-1)/2)/row.levels.length;
+   vertices.push({p:project(x,-1+2*(newest-row.time_s)/seconds,t*1.6),t});
+  }
+  return {time:row.time_s,vertices};
+ });
+ const faces=[];
+ for(let j=1;j<mesh.length;j++){
+  const a=mesh[j-1],b=mesh[j];
+  // Missing snapshots must not become a fabricated continuous surface.
+  if(b.time-a.time>.35||a.vertices.length!==b.vertices.length)continue;
+  for(let i=1;i<a.vertices.length;i++){
+   const v=[a.vertices[i-1],a.vertices[i],b.vertices[i],b.vertices[i-1]];
+   faces.push({v,depth:v.reduce((s,q)=>s+q.p[2],0)/4,t:v.reduce((s,q)=>s+q.t,0)/4});
+  }
+ }
+ faces.sort((a,b)=>a.depth-b.depth);
+ for(const face of faces){
+  const rgb=waterfallColor(face.t);c.fillStyle=`rgb(${rgb.join(',')})`;c.beginPath();face.v.forEach((q,i)=>i?c.lineTo(q.p[0],q.p[1]):c.moveTo(q.p[0],q.p[1]));c.closePath();c.fill();
+  // A subtle mesh adds depth without obscuring the color scale.
+  c.strokeStyle='rgba(8,18,35,.18)';c.lineWidth=.45;c.stroke();
+ }
+ if(!mesh.length){c.fillStyle='#b6cae5';c.font='15px -apple-system, sans-serif';c.fillText('In attesa di FFT ricevute',w/2,h/2);}
+ $('spectrogram3d_low').textContent=`${low} dBFS/bin`;$('spectrogram3d_high').textContent=`${high} dBFS/bin`;
+ const paused=$('spectrogram3d_freeze').checked||$('amplitude_freeze').checked;
+ $('spectrogram3d_status').textContent=`${paused?'In pausa · ':''}${visible.length} FFT · centro ${(center/1e6).toFixed(3)} MHz`;
+}
+$('open_spectrogram3d').onclick=()=>{
+ if(!dialog3d.open)dialog3d.showModal();
+ updateSpectrogram3d();queueSpectrogram3d(true);pollWaterfall();
+};
+$('close_spectrogram3d').onclick=()=>dialog3d.close();
+dialog3d.addEventListener('close',()=>{clearTimeout(scene3dTimer);cancelAnimationFrame(scene3dFrame);});
+$('reset_spectrogram3d').onclick=()=>{Object.assign(scene3d,{yaw:-.55,pitch:.65,zoom:1});queueSpectrogram3d(true);};
+for(const id of ['spectrogram3d_seconds','spectrogram3d_min','spectrogram3d_max'])$(id).addEventListener('input',()=>queueSpectrogram3d(true));
+$('spectrogram3d_freeze').onchange=()=>{updateSpectrogram3d();queueSpectrogram3d(true);pollWaterfall();};
+$('amplitude_freeze').addEventListener('change',()=>{updateSpectrogram3d();queueSpectrogram3d(true);});
+const zoom3d=factor=>{scene3d.zoom=Math.max(.5,Math.min(2.5,scene3d.zoom*factor));queueSpectrogram3d(true);};
+$('spectrogram3d_zoom_in').onclick=()=>zoom3d(1.15);$('spectrogram3d_zoom_out').onclick=()=>zoom3d(1/1.15);
+canvas3d.addEventListener('wheel',e=>{e.preventDefault();zoom3d(Math.exp(-Math.max(-100,Math.min(100,e.deltaY))*.002));},{passive:false});
+let drag3d=null;
+canvas3d.addEventListener('pointerdown',e=>{if(e.button!==0)return;drag3d={id:e.pointerId,x:e.clientX,y:e.clientY};canvas3d.setPointerCapture(e.pointerId);});
+canvas3d.addEventListener('pointermove',e=>{if(!drag3d||drag3d.id!==e.pointerId)return;scene3d.yaw-=(e.clientX-drag3d.x)*.008;scene3d.pitch=Math.max(.18,Math.min(1.4,scene3d.pitch+(e.clientY-drag3d.y)*.006));drag3d={id:e.pointerId,x:e.clientX,y:e.clientY};queueSpectrogram3d(true);});
+for(const event of ['pointerup','pointercancel','lostpointercapture'])canvas3d.addEventListener(event,()=>{drag3d=null;});
+new ResizeObserver(()=>queueSpectrogram3d(true)).observe(canvas3d);
+
 for(const n of ['grid','autoscale'])$(n).addEventListener('change',draw);
 $('freeze').addEventListener('change',()=>{if(!$('freeze').checked)version=-1;});
 window.addEventListener('resize',draw);draw();poll();setInterval(poll,100);
