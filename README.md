@@ -20,9 +20,9 @@ transmitted frames and measured RF occupancy separately, with per-station
 statistics, plots, spectrum/waterfall, PCAP and CSV export.
 
 It runs as an **offline simulation by default**. Hardware transmission is
-possible only for isolated, attenuated lab setups: the application must be
-started with `--traffic-hw-tx`, and each session is explicitly armed, bounded
-in duration, frame count and TX gain. One SDR is not equivalent to many
+possible only for isolated, attenuated lab setups: each session is explicitly
+armed in the tab with a confirmation checkbox and is bounded in duration,
+frame count and TX gain (`--traffic-no-hw-tx` disables it entirely). One SDR is not equivalent to many
 independent radios. See [TRAFFIC_GENERATOR.md](TRAFFIC_GENERATOR.md) for
 the frame format, models, EDCA parameters, safeguards and limitations. It
 contains no DCC logic.

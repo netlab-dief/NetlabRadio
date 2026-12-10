@@ -8,8 +8,8 @@ It reuses the existing PHY (`encode()`, `Receiver`), UHD transport
 (`Radio.transmit()`), PCAP writer and spectrum/waterfall code of this project.
 
 **Offline simulation is the default.** Nothing is transmitted unless the
-application was started with `--traffic-hw-tx`, the radio is running, and a
-bounded hardware session is explicitly armed (see
+radio is running and a bounded hardware session is explicitly armed in the
+GUI with the confirmation checkbox (see
 [Hardware transmission](#hardware-transmission-isolated-rf-lab-only)).
 
 The generator contains no Decentralized Congestion Control (DCC) logic:
@@ -275,8 +275,10 @@ RX port if you loop TX back.
 Safeguards, all enforced in the server and re-checked by the TX thread before
 every burst:
 
-1. Disabled unless the application starts with `--traffic-hw-tx`; never
-   available in `--gui-demo`.
+1. No burst is sent until a session is armed in the tab (confirmation
+   checkbox, browser confirmation, start button). `--traffic-no-hw-tx`
+   disables hardware sessions entirely; they are never available in
+   `--gui-demo`. `--traffic-hw-tx` is still accepted and has no effect.
 2. The radio must be running in `tx` or `trx` mode (modem tab), at exactly
    10 MS/s.
 3. `tx_gain` must not exceed `--traffic-max-tx-gain` (default 0.5); raising
@@ -291,7 +293,7 @@ every burst:
    bursts are counted as not sent.
 
 ```sh
-./avvia.command --mode trx --tx-gain 0.3 --traffic-hw-tx --traffic-max-duration 20
+./avvia.command --mode trx --tx-gain 0.3 --traffic-max-duration 20
 ```
 
 The scheduler runs up to 100 ms ahead of the wall clock and hands frames to

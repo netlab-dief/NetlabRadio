@@ -226,10 +226,11 @@ class Control(logging.Handler):
         self.version=0
         self.demo=bool(args.gui_demo)
         self.signal_monitor=SignalMonitor(modem.np)
-        # Offline simulation by default; hardware bursts need --traffic-hw-tx and arming.
+        # Offline simulation by default; hardware bursts need explicit arming in the GUI
+        # (unless disabled with --traffic-no-hw-tx). Never available in demo mode.
         self.traffic=its_traffic.TrafficController(
             modem,lambda:SignalMonitor(modem.np),self.radio_state,self.rx_spectrum,self.waterfall,
-            hw_enabled=bool(getattr(args,'traffic_hw_tx',False)) and not self.demo,
+            hw_enabled=not getattr(args,'traffic_no_hw_tx',False) and not self.demo,
             hw_max_duration=getattr(args,'traffic_max_duration',30.),
             hw_max_tx_gain=getattr(args,'traffic_max_tx_gain',.5),
             hw_max_frames=getattr(args,'traffic_max_frames',20000),

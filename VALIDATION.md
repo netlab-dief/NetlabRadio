@@ -34,8 +34,8 @@
   occupancy of the synthetic baseband within 2 points of the simulated busy
   ratio.
 - Hardware path with a simulated UHD radio through the real `run()` TX
-  thread: bursts transmitted only after arming; refused without
-  `--traffic-hw-tx`, in demo mode, with wrong acknowledgement, excessive
+  thread: bursts transmitted only after arming; refused with
+  `--traffic-no-hw-tx`, in demo mode, with wrong acknowledgement, excessive
   duration, non-static workload or `tx_gain` above the limit; raising
   `tx_gain` during a session aborts it; stopping the radio aborts it;
   transmitted bursts decode to the scheduled PSDUs; generator bursts are

@@ -293,7 +293,7 @@ class ValidationTests(unittest.TestCase):
         self.assertEqual(cfg['workload']['kind'], 'static')
         controller = t.TrafficController(m, lambda: gui.SignalMonitor(np))
         self.assertFalse(controller.hw_limits['enabled'])
-        self.assertIn('--traffic-hw-tx', controller.hardware_refusal())
+        self.assertIn('--traffic-no-hw-tx', controller.hardware_refusal())
 
 
 class OccupancyTests(unittest.TestCase):
@@ -322,7 +322,7 @@ def hw_args(**extra):
                            tx_port=52001, rx_host='127.0.0.1', rx_port=51001, pcap='unused.pcap',
                            src=bytes.fromhex('04e548203bc8'), dst=b'\xff' * 6, bssid=b'\xff' * 6,
                            amplitude=.15, threshold=.72, mode='tx', queue_blocks=4, block_size=4096,
-                           rx_payload_only=False, traffic_hw_tx=True, traffic_max_duration=5.,
+                           rx_payload_only=False, traffic_max_duration=5.,
                            traffic_max_tx_gain=.5, traffic_max_frames=1000)
     for k, v in extra.items():
         setattr(a, k, v)
@@ -423,8 +423,8 @@ class HardwareTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'statico'):
                 c.traffic.start('hardware', t.HW_ACK, 1.)
         self.run_radio(hw_args(), body)
-        c = gui.Control(hw_args(traffic_hw_tx=False), m)
-        self.assertIn('--traffic-hw-tx', c.traffic.hardware_refusal(t.HW_ACK, 1.))
+        c = gui.Control(hw_args(traffic_no_hw_tx=True), m)
+        self.assertIn('--traffic-no-hw-tx', c.traffic.hardware_refusal(t.HW_ACK, 1.))
         demo = gui.Control(hw_args(gui_demo=True), m)
         self.assertFalse(demo.traffic.hw_limits['enabled'])
 

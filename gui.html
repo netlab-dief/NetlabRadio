@@ -87,7 +87,7 @@ details{margin-top:8px}pre{font:11px ui-monospace,monospace;background:#fafafa;b
 <div class="combo-row"><button id="tg_apply">Applica configurazione</button><button id="tg_run_rt">Avvia simulazione in tempo reale</button><button id="tg_run_batch">Simulazione batch (veloce)</button><button id="tg_stop">Ferma</button><progress id="tg_progress" max="1" value="0"></progress><span id="tg_status" class="metric">Inattivo</span></div>
 <div id="tg_error" class="error" role="alert"></div>
 <details id="tg_hw_details"><summary>Trasmissione hardware B200 — solo banco RF isolato e attenuato</summary>
-<p class="signal-note">Disabilitata per impostazione predefinita. Richiede l’avvio con <code>--traffic-hw-tx</code>, la radio avviata nella scheda Modem in modalità tx/trx a 10 MS/s, tx_gain entro il limite, conferma esplicita e durata limitata. Collegare il B200 solo via cavo e attenuatori (o in camera schermata) al dispositivo sotto test; non trasmettere in aria. I frame vengono inviati in sequenza da un’unica radio: vedere i limiti sotto.</p>
+<p class="signal-note">Nessuna trasmissione finché non viene armata qui. Richiede la radio avviata nella scheda Modem in modalità tx/trx a 10 MS/s, tx_gain entro il limite, conferma esplicita e durata limitata. Collegare il B200 solo via cavo e attenuatori (o in camera schermata) al dispositivo sotto test; non trasmettere in aria. I frame vengono inviati in sequenza da un’unica radio: vedere i limiti sotto.</p>
 <p id="tg_hw_info" class="signal-note"></p>
 <div class="combo-row"><label><input id="tg_hw_ack" type="checkbox">Confermo: setup RF isolato (cablato/schermato) con attenuazione adeguata, nessuna emissione in aria</label></div>
 <div class="combo-row"><label>Durata (s) <input id="tg_hw_duration" type="number" min="0.1" step="any" value="10"></label><label>Frame in collisione simulata <select id="tg_hw_policy"><option value="skip">Non trasmettere</option><option value="serialize">Trasmetti in sequenza</option></select></label><label>Ritardo max (ms) <input id="tg_hw_late" type="number" min="1" max="1000" step="1"></label><button id="tg_run_hw" disabled>Avvia trasmissione hardware</button></div>
@@ -552,7 +552,7 @@ function tgRender(){
  $('tg_stop').disabled=!running;$('tg_trace_groups').disabled=running||!s.trace;
  $('tg_run_hw').disabled=running||!!hw.refusal||!$('tg_hw_ack').checked;
  $('tg_hw_duration').max=hw.max_duration_s;
- $('tg_hw_info').textContent=`${hw.enabled?'Abilitata da riga di comando':'Disabilitata (manca --traffic-hw-tx)'} · durata max ${hw.max_duration_s} s · tx_gain max ${hw.max_tx_gain} · max ${hw.max_frames} burst · ${hw.refusal?`Non disponibile: ${hw.refusal}`:'Pronta: la radio soddisfa i requisiti'}`;
+ $('tg_hw_info').textContent=`${hw.enabled?'Disponibile previa conferma':'Disabilitata (--traffic-no-hw-tx o modalità demo)'} · durata max ${hw.max_duration_s} s · tx_gain max ${hw.max_tx_gain} · max ${hw.max_frames} burst · ${hw.refusal?`Non disponibile: ${hw.refusal}`:'Pronta: la radio soddisfa i requisiti'}`;
  $('tg_progress').value=s.progress||0;
  const label={idle:'Inattivo',running:'In esecuzione',completed:'Completata',stopped:'Fermata',error:'Errore'}[s.state]||s.state;
  const mode={realtime:'tempo reale',batch:'batch',hardware:'hardware'}[s.mode]||'';

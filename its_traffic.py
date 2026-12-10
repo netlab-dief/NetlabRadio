@@ -1359,7 +1359,7 @@ class TrafficController:
     def hardware_refusal(self, acknowledge=None, duration=None):
         limits = self.hw_limits
         if not limits['enabled']:
-            return 'Trasmissione hardware disabilitata: avviare con --traffic-hw-tx'
+            return 'Trasmissione hardware disabilitata (--traffic-no-hw-tx o modalità demo)'
         radio = self.radio_state()
         if radio.get('demo'):
             return 'Modalità demo: nessuna radio'

@@ -152,8 +152,9 @@ same way on Linux ([TRAFFIC_GENERATOR.md](TRAFFIC_GENERATOR.md)):
 ./start-linux.sh --traffic-sim - --traffic-duration 30 --traffic-out results/
 ```
 
-`--traffic-sim` never opens the radio. Hardware sessions additionally require
-`--traffic-hw-tx` and an isolated, attenuated RF setup. The optional tshark
+`--traffic-sim` never opens the radio. Hardware sessions are armed in the tab
+with a confirmation checkbox and require an isolated, attenuated RF setup
+(`--traffic-no-hw-tx` disables them). The optional tshark
 test is skipped when Wireshark's `tshark` is not installed.
 
 ## Tests and validation limits
