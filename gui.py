@@ -31,23 +31,28 @@ class SignalMonitor:
 
     Integrates every delivered block into a 100 ms display interval. The scope
     retains the block with the largest peak, reduced to min/max bins so narrow
-    pulses survive display decimation. Gaps reset the integration window.
+    pulses survive display decimation. Gaps reset the integration window,
+    preserving the level history and marking the new acquisition segment.
     """
     def __init__(self,np):
         self.np=np
         self.version=0
         self.reset()
 
-    def reset(self):
-        self.history=collections.deque(maxlen=150)
+    def reset(self,preserve_history=False):
+        if not preserve_history:
+            self.history=collections.deque(maxlen=150)
+            self.origin=None
+            self.last_emit=None
+            self.latest=None
+            self.history_segment=0
+        else:
+            self.history_segment+=1
         self.count=0
         self.power=0.
         self.peak=0.
         self.component_peak=0.
         self.wave=[]
-        self.last_emit=None
-        self.origin=None
-        self.latest=None
         self.spectrum_peak=None
         self.spectrum_key=None
         self.waterfall_rows=collections.deque(maxlen=300)
@@ -103,7 +108,7 @@ class SignalMonitor:
                 'rows':[dict(row) for row in self.waterfall_rows if row['seq']>after]}
 
     def feed(self,iq,sample_rate,timestamp=None,gap=False,now=None,center_freq=0):
-        if gap:self.reset()
+        if gap:self.reset(preserve_history=True)
         np=self.np
         if not len(iq):return
         now=time.monotonic() if now is None else now
@@ -130,7 +135,7 @@ class SignalMonitor:
         if self.origin is None:self.origin=now
         rms=math.sqrt(self.power/self.count)
         db=lambda value:max(-160.,20*math.log10(max(value,1e-8)))
-        self.history.append((now,db(rms),db(self.peak)))
+        self.history.append((now,db(rms),db(self.peak),self.history_segment))
         while self.history and self.history[0][0]<now-10:self.history.popleft()
         self.latest={'rms':rms,'peak':self.peak,'rms_dbfs':db(rms),'peak_dbfs':db(self.peak),
                      'near_full_scale':self.component_peak>=.999,
@@ -153,9 +158,9 @@ class SignalMonitor:
         sweep=0 if self.origin is None else math.floor((self.last_emit-self.origin)/10)
         start=0 if self.origin is None else self.origin+10*sweep
         return {'version':self.version,'latest':latest,
-                'fixed_history':[[t-start,rms,peak] for t,rms,peak in self.history if start<=t<start+10],
+                'fixed_history':[[t-start,rms,peak,segment] for t,rms,peak,segment in self.history if start<=t<start+10],
                 'sweep':sweep,
-                'history':[[t-now,rms,peak] for t,rms,peak in self.history]}
+                'history':[[t-now,rms,peak,segment] for t,rms,peak,segment in self.history if now-10<=t<=now]}
 
 
 def validated(settings):

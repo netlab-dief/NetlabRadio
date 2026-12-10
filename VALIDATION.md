@@ -88,7 +88,11 @@ The following results were recorded during the original implementation validatio
 - Aggregation of consecutive blocks: a single-sample pulse preserved in the
   display envelope and interval peak, even when the next block contains only zeros.
 - Full-scale detection on I/Q components, silence without NaN/inf, window reset
-  on gaps, and history bounded to ten seconds.
+  on gaps, and history bounded to ten seconds. Overflow resets preserve the
+  level history and sweep origin while marking discontinuities; repeated gaps
+  do not bypass the 100 ms update interval. Empty overflow reads mark the next
+  nonempty block at the raw IQ tap. Scrolling snapshots expire old points even
+  when the sample version does not change.
 - Simulated reception without frames: amplitude updated with an empty
   constellation and RX packet count at zero, checking the pre-decoding tap.
 - Amplitude view checked in the browser in simulation: envelope, dBFS selector,

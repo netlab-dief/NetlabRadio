@@ -246,12 +246,18 @@ enabled, offers two modes:
   stays in the same position, the axis remains at 0–10 seconds, and a new sweep
   starts at the end. The window also restarts after a reset or a new capture.
 - **Scrolling · latest 10 s** (`Scorrimento · ultimi 10 s`): earlier points move
-  left to keep the latest ten seconds visible.
+  left to keep the latest ten seconds visible. The display also advances when
+  no new samples arrive; old measurements leave the window after ten seconds.
 
 The **Fixed Y scale** checkbox (`Scala Y fissa`), initially enabled, keeps the
 upper plot's amplitude range at 0–1.5 on the linear scale, or −120 to +6 dBFS.
-When disabled, the upper limit follows the current peak. RMS/peak history always
-uses the −120..+6 dBFS scale. To freeze the entire amplitude display, use
+When disabled, the upper limit follows the current peak. History has a separate
+**Scala Y automatica** checkbox, enabled by default, to make small level changes
+visible. Its range follows the visible RMS/peak values with a minimum span of
+12 dB; disabling it restores −120..+6 dBFS. A dashed cursor marks the most recent
+measurement, and a readout shows the number of points and current levels.
+The fixed-window mode keeps the X axis fixed, while new points keep arriving.
+To freeze the entire amplitude display, use
 **Pause amplitude** (`Pausa ampiezza`); radio data continues to be processed.
 These display options do not change B200 configuration or capture.
 
@@ -262,7 +268,11 @@ refers to that block. Reduction to 256 intervals preserves minima and maxima,
 so a narrow pulse is not lost through simple display subsampling.
 This is not a continuous history of every sample, and it does not reconstruct
 samples lost before delivery by UHD. After an overflow or a reconfiguration
-that resets RX, measurement restarts with a new window.
+that resets RX, the integration window restarts. An overflow preserves the
+RMS/peak history and its ten-second sweep origin; a break in the line marks
+the discontinuity. Time gaps longer than 500 ms are also left unconnected.
+Reconfiguration and a new capture still clear the history. FFT and waterfall
+state continue to reset on a reported overflow.
 
 Definitions: `RMS = sqrt(mean(I²+Q²))`, `peak = max(|I+jQ|)` and
 `dBFS = 20 log10(amplitude)`, referenced to complex amplitude 1.

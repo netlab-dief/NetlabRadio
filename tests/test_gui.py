@@ -153,14 +153,47 @@ class SignalTests(unittest.TestCase):
     def test_gap_reset_and_invalid_samples(self):
         mon=gui.SignalMonitor(m.np)
         mon.feed(m.np.ones(30,complex),10e6,now=0)
-        mon.feed(m.np.zeros(20,complex),10e6,gap=True,now=.01)
-        s=mon.snapshot(now=.01)
-        self.assertEqual(len(s['history']),1)
+        mon.feed(m.np.ones(10,complex)*.9,10e6,now=.01)
+        mon.feed(m.np.zeros(20,complex),10e6,gap=True,now=.11)
+        s=mon.snapshot(now=.11)
+        self.assertEqual(len(s['history']),2)
+        self.assertNotEqual(s['history'][0][3],s['history'][1][3])
         self.assertEqual(s['latest']['peak'],0.)
+        self.assertEqual(s['latest']['samples'],20)
         mon.feed(m.np.array([complex(float('nan'),0)]),10e6,now=.2)
         self.assertEqual(mon.snapshot(now=.2)['latest']['samples'],20)
         mon.reset()
         self.assertIsNone(mon.snapshot()['latest'])
+        self.assertEqual(mon.snapshot()['history'],[])
+
+    def test_repeated_overflows_preserve_sweep_and_update_levels(self):
+        mon=gui.SignalMonitor(m.np)
+        for i in range(50):
+            mon.feed(m.np.ones(64,complex)*(1 if i%2 else .1),10e6,
+                     gap=i>0,now=100+i*.11)
+        s=mon.snapshot(now=100+49*.11)
+        self.assertEqual(len(s['fixed_history']),50)
+        self.assertAlmostEqual(s['fixed_history'][-1][0],49*.11)
+        self.assertEqual([round(row[1]) for row in s['history'][:4]],[-20,0,-20,0])
+        self.assertEqual(s['sweep'],0)
+
+    def test_frequent_gaps_do_not_bypass_monitor_update_limit(self):
+        mon=gui.SignalMonitor(m.np)
+        for i in range(100):mon.feed(m.np.ones(64,complex),10e6,gap=True,now=i*.001)
+        self.assertEqual(len(mon.snapshot(now=.1)['history']),1)
+        mon.feed(m.np.ones(64,complex)*.1,10e6,gap=True,now=.11)
+        s=mon.snapshot(now=.11)
+        self.assertEqual(len(s['history']),2)
+        self.assertAlmostEqual(s['latest']['rms_dbfs'],-20.)
+
+    def test_scrolling_history_expires_without_new_samples(self):
+        mon=gui.SignalMonitor(m.np)
+        mon.feed(m.np.ones(64,complex),10e6,now=100)
+        first=mon.snapshot(now=100)
+        later=mon.snapshot(now=103)
+        self.assertEqual(first['version'],later['version'])
+        self.assertEqual(later['history'][0][0],-3)
+        self.assertEqual(mon.snapshot(now=111)['history'],[])
 
     def test_history_bounded_to_ten_seconds(self):
         mon=gui.SignalMonitor(m.np)
@@ -189,6 +222,11 @@ class SignalTests(unittest.TestCase):
         self.assertEqual([row[0] for row in s['fixed_history']],[.5])
         mon.feed(m.np.ones(10,complex)*.4,10e6,gap=True,now=113)
         s=mon.snapshot(now=113)
+        self.assertEqual(s['sweep'],1)
+        self.assertEqual([row[0] for row in s['fixed_history']],[.5,3])
+        mon.reset()
+        mon.feed(m.np.ones(10,complex)*.4,10e6,now=114)
+        s=mon.snapshot(now=114)
         self.assertEqual(s['sweep'],0)
         self.assertEqual([row[0] for row in s['fixed_history']],[0])
 
@@ -341,6 +379,30 @@ class HTTPTests(unittest.TestCase):
 
 
 class RuntimeTests(unittest.TestCase):
+    def test_empty_overflow_marks_the_next_raw_iq_block_as_a_gap(self):
+        class FakeRadio:
+            def __init__(self,a):self.rx=True;self.tx=None;self.reads=0
+            def command(self,start):pass
+            def receive(self,n):
+                time.sleep(.005)
+                self.reads+=1
+                if self.reads==1:return m.np.empty(0,m.np.complex64),time.time(),8
+                return m.np.zeros(64,m.np.complex64),time.time(),0
+            def close(self):pass
+        with tempfile.TemporaryDirectory() as tmp:
+            a=args();a.gui_demo=False;a.mode='rx';a.pcap=str(Path(tmp)/'rx.pcap')
+            a.queue_blocks=4;a.block_size=64;a.rx_payload_only=False
+            c=gui.Control(a,m)
+            with patch.object(m,'Radio',FakeRadio),patch.object(m.socket,'socket'),patch.object(c,'samples',wraps=c.samples) as samples:
+                c.start()
+                try:
+                    deadline=time.monotonic()+3
+                    while samples.call_count<2 and time.monotonic()<deadline:time.sleep(.01)
+                finally:c.close()
+                self.assertGreaterEqual(samples.call_count,2)
+                self.assertTrue(samples.call_args_list[0].args[3])
+                self.assertFalse(samples.call_args_list[1].args[3])
+
     def test_live_capture_saves_bad_fcs_but_udp_receives_only_valid_frames(self):
         good=m.make_mpdu(b'capture integration')
         bad=good[:-1]+bytes([good[-1]^1])

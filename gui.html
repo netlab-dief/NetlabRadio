@@ -42,12 +42,13 @@ details{margin-top:8px}pre{font:11px ui-monospace,monospace;background:#fafafa;b
 <h2 id="signal_heading">Segnale ricevuto · spettro centrato</h2>
 <div class="plot-tools"><label for="signal_view">Vista:</label><select id="signal_view"><option value="spectrum" selected>Spettro · frequenza al centro banda</option><option value="time">Ampiezza nel tempo</option></select><label for="amplitude_scale">Scala:</label><select id="amplitude_scale"><option value="linear">Ampiezza lineare</option><option value="dbfs" selected>dBFS</option></select><label><input id="amplitude_fixed_y" type="checkbox" checked>Scala Y fissa</label><label><input id="spectrum_hold" type="checkbox">Max hold</label></div>
 <div class="plot-tools"><label><input id="amplitude_freeze" type="checkbox">Pausa ampiezza</label><label><input id="show_level_history" type="checkbox">Mostra storico temporale</label><span id="signal_status">In attesa di campioni ricevuti</span></div>
-<div class="plot-tools" id="history_controls" hidden><label for="amplitude_time_mode">Storico temporale:</label><select id="amplitude_time_mode"><option value="fixed" selected>Finestra fissa · 0–10 s</option><option value="scroll">Scorrimento · ultimi 10 s</option></select><span id="time_mode_hint">I punti restano fermi; a 10 s riparte una nuova finestra.</span></div>
+<div class="plot-tools" id="history_controls" hidden><label for="amplitude_time_mode">Storico temporale:</label><select id="amplitude_time_mode"><option value="fixed" selected>Finestra fissa · 0–10 s</option><option value="scroll">Scorrimento · ultimi 10 s</option></select><label><input id="history_auto_y" type="checkbox" checked>Scala Y automatica</label><span id="time_mode_hint">I punti restano fermi; a 10 s riparte una nuova finestra.</span></div>
 <div class="signal-levels"><span id="rms_level">RMS: —</span><span id="peak_level">Picco: —</span><span id="full_scale">Fondo scala I/Q: —</span></div>
 <div class="plot-box"><canvas id="amplitude" aria-label="Spettro ricevuto centrato sulla frequenza radio selezionata"></canvas></div>
 <div class="plot-tools waterfall-controls"><label><input id="show_waterfall" type="checkbox" checked>Spettrogramma waterfall</label><label><input id="waterfall_freeze" type="checkbox">Pausa waterfall</label><label for="waterfall_seconds">Durata:</label><select id="waterfall_seconds"><option value="5">5 s</option><option value="10" selected>10 s</option><option value="30">30 s</option></select><label for="waterfall_min">Min dBFS/bin:</label><input id="waterfall_min" type="number" min="-160" max="19" step="5" value="-100"><label for="waterfall_max">Max:</label><input id="waterfall_max" type="number" min="-159" max="20" step="5" value="-20"><span id="waterfall_status">In attesa di FFT</span></div>
 <div class="plot-tools"><button id="open_spectrogram3d">Apri spettrogramma 3D</button><span>Superficie interattiva · frequenza / tempo / livello</span></div>
 <div id="waterfall_panel"><div class="plot-box waterfall-box"><canvas id="waterfall" aria-label="Spettrogramma waterfall: frequenza RF orizzontale, tempo verticale e livello rappresentato dal colore"></canvas></div><div class="color-key"><span id="waterfall_low_label">−100 dBFS/bin</span><div class="color-gradient" aria-hidden="true"></div><span id="waterfall_high_label">−20 dBFS/bin</span></div><p class="signal-note">Le FFT più recenti sono in alto. Colori chiari indicano livelli più alti; gli intervalli senza FFT sono scuri. Frequenza orizzontale fissa sul centro banda selezionato. La scala colore non indica dBm calibrati.</p></div>
+<p id="history_readout" class="signal-note" hidden></p>
 <div class="plot-box history-box" id="history_box" hidden><canvas id="level_history" aria-label="Andamento RMS e picco, finestra fissa da zero a dieci secondi"></canvas></div>
 <p class="signal-note" id="signal_note">Spettro FFT degli IQ ricevuti, centrato sulla frequenza radio selezionata. L’asse X è la frequenza RF in MHz, non il tempo. Livelli digitali per bin FFT: non sono dBm calibrati.</p>
 </section>
@@ -180,6 +181,40 @@ async function pollWaterfall(){
   updateSpectrogram3d();
  }catch(e){$('waterfall_status').textContent=`Waterfall: ${e.message}`;if(spectrogram3dLive())$('spectrogram3d_status').textContent=`FFT: ${e.message}`;}finally{waterfallBusy=false;}
 }
+function levelHistoryRange(rows,automatic){
+ if(!automatic||!rows.length)return [-120,6];
+ const values=rows.flatMap(row=>[row[1],row[2]]).filter(Number.isFinite);
+ if(!values.length)return [-120,6];
+ const minimum=Math.min(...values),maximum=Math.max(...values);
+ const span=Math.max(12,maximum-minimum+6),middle=(minimum+maximum)/2;
+ return [middle-span/2,middle+span/2];
+}
+function drawLevelHistory(){
+ const shown=$('show_level_history').checked;$('history_readout').hidden=!shown;
+ if(!shown)return;
+ const fixed=$('amplitude_time_mode').value==='fixed';
+ const rows=(fixed?signalData?.fixed_history:signalData?.history)||[];
+ const [ymin,ymax]=levelHistoryRange(rows,$('history_auto_y').checked);
+ const history=chartFrame('level_history',fixed?0:-10,fixed?10:0,ymin,ymax,fixed?'Tempo nella finestra fissa (s)':'Tempo rispetto ad adesso (s)','Livello (dBFS)');
+ $('level_history').setAttribute('aria-label',fixed?'Andamento RMS e picco, finestra fissa da zero a dieci secondi':'Andamento RMS e picco, scorrimento degli ultimi dieci secondi');
+ $('time_mode_hint').textContent=fixed?'Asse X fisso; si aggiungono nuovi punti e a 10 s riparte la traccia.':'La traccia scorre anche quando non arrivano nuovi campioni.';
+ const hc=history.c;hc.save();hc.beginPath();hc.rect(history.left,history.top,history.pw,history.ph);hc.clip();
+ for(const [column,color] of [[1,'#1774ce'],[2,'#d17400']]){
+  hc.strokeStyle=color;hc.fillStyle=color;hc.lineWidth=1.5;hc.beginPath();
+  rows.forEach((row,i)=>{
+   const x=history.px(row[0]),y=history.py(row[column]),previous=rows[i-1];
+   if(previous&&row[3]===previous[3]&&row[0]-previous[0]<=.5)hc.lineTo(x,y);else hc.moveTo(x,y);
+  });hc.stroke();
+  for(const row of rows){hc.beginPath();hc.arc(history.px(row[0]),history.py(row[column]),1.7,0,2*Math.PI);hc.fill();}
+ }
+ const latest=rows.at(-1);
+ if(latest){
+  hc.strokeStyle='#7d8794';hc.setLineDash([3,4]);hc.beginPath();hc.moveTo(history.px(latest[0]),history.top);hc.lineTo(history.px(latest[0]),history.top+history.ph);hc.stroke();hc.setLineDash([]);
+ }
+ hc.restore();hc.textAlign='right';hc.fillStyle='#1774ce';hc.fillText('RMS',history.left+history.pw-55,history.top+14);hc.fillStyle='#d17400';hc.fillText('Picco',history.left+history.pw-8,history.top+14);
+ const age=signalData?.latest?.age_s;
+ $('history_readout').textContent=latest?`${rows.length} misure · RMS ${latest[1].toFixed(2)} dBFS · picco ${latest[2].toFixed(2)} dBFS · ${$('amplitude_freeze').checked?'in pausa':age>.5?`ultima misura ${age.toFixed(1)} s fa`:'aggiornamento in corso'}`:'Nessuna misura nella finestra temporale';
+}
 function drawSignal(){
  const last=signalData?.latest,db=$('amplitude_scale').value==='dbfs';
  const toDb=x=>Math.max(-160,20*Math.log10(Math.max(x,1e-8)));
@@ -213,17 +248,7 @@ function drawSignal(){
   c.beginPath();last.waveform.forEach(([t,low,high],i)=>{const x=px(t),y=py(db?toDb(high):high);if(i)c.lineTo(x,y);else c.moveTo(x,y);});c.stroke();
   c.strokeStyle='#aaa';c.setLineDash([4,4]);c.beginPath();c.moveTo(left,py(db?0:1));c.lineTo(left+pw,py(db?0:1));c.stroke();c.restore();
  }
- const fixed=$('amplitude_time_mode').value==='fixed';
- const history=chartFrame('level_history',fixed?0:-10,fixed?10:0,-120,6,fixed?'Tempo nella finestra fissa (s)':'Tempo rispetto all’ultimo aggiornamento (s)','Livello (dBFS)');
- $('level_history').setAttribute('aria-label',fixed?'Andamento RMS e picco, finestra fissa da zero a dieci secondi':'Andamento RMS e picco, scorrimento degli ultimi dieci secondi');
- $('time_mode_hint').textContent=fixed?'I punti restano fermi; a 10 s riparte una nuova finestra.':'Lo storico scorre mantenendo gli ultimi 10 secondi.';
- const hc=history.c;hc.save();hc.beginPath();hc.rect(history.left,history.top,history.pw,history.ph);hc.clip();
- const rows=(fixed?signalData?.fixed_history:signalData?.history)||[];
- for(const [column,color] of [[1,'#1774ce'],[2,'#d17400']]){
-  hc.strokeStyle=color;hc.fillStyle=color;hc.lineWidth=1.5;hc.beginPath();rows.forEach((row,i)=>{const x=history.px(row[0]),y=history.py(row[column]);if(i)hc.lineTo(x,y);else hc.moveTo(x,y);});hc.stroke();
-  for(const row of rows){hc.beginPath();hc.arc(history.px(row[0]),history.py(row[column]),1.7,0,2*Math.PI);hc.fill();}
- }
- hc.restore();hc.textAlign='right';hc.fillStyle='#1774ce';hc.fillText('RMS',history.left+history.pw-55,history.top+14);hc.fillStyle='#d17400';hc.fillText('Picco',history.left+history.pw-8,history.top+14);
+ drawLevelHistory();
  if(last){
   $('rms_level').textContent=`RMS: ${last.rms.toFixed(5)} · ${last.rms_dbfs.toFixed(1)} dBFS`;
   $('peak_level').textContent=`Picco: ${last.peak.toFixed(5)} · ${last.peak_dbfs.toFixed(1)} dBFS`;
@@ -254,6 +279,7 @@ async function poll(){
   if(!$('amplitude_freeze').checked){
    signalData=s.signal;
    if(signalVersion!==s.signal.version){signalVersion=s.signal.version;drawSignal();}
+   else if($('show_level_history').checked)drawLevelHistory();
    await pollWaterfall();
    const last=s.signal.latest;
    $('signal_status').textContent=!last?'In attesa di campioni ricevuti':last.age_s>.5?`Ultima misura ${last.age_s.toFixed(1)} s fa · non live`:`${s.demo?'IQ simulato':'IQ ricevuto'} · ${last.samples.toLocaleString('it-IT')} campioni · 100 ms`;
@@ -359,8 +385,8 @@ for(const n of ['grid','autoscale'])$(n).addEventListener('change',draw);
 $('freeze').addEventListener('change',()=>{if(!$('freeze').checked)version=-1;});
 window.addEventListener('resize',draw);draw();poll();setInterval(poll,100);
 window.addEventListener('resize',drawSignal);$('amplitude_scale').addEventListener('change',drawSignal);
-for(const id of ['amplitude_time_mode','amplitude_fixed_y','signal_view','spectrum_hold','show_level_history'])$(id).addEventListener('change',drawSignal);
-$('amplitude_freeze').addEventListener('change',()=>{if(!$('amplitude_freeze').checked)signalVersion=-1;drawWaterfall();});drawSignal();
+for(const id of ['amplitude_time_mode','amplitude_fixed_y','signal_view','spectrum_hold','show_level_history','history_auto_y'])$(id).addEventListener('change',drawSignal);
+$('amplitude_freeze').addEventListener('change',()=>{if(!$('amplitude_freeze').checked)signalVersion=-1;drawWaterfall();drawLevelHistory();});drawSignal();
 for(const id of ['show_waterfall','waterfall_freeze','waterfall_seconds','waterfall_min','waterfall_max'])$(id).addEventListener('change',()=>{drawWaterfall();pollWaterfall();});
 </script>
 </html>

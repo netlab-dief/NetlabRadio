@@ -801,6 +801,7 @@ def run(args, control=None):
                                 keep_bad_fcs=getattr(args,'save_bad_fcs',False))
             def capture():
                 discontinuity = False
+                monitor_gap = False
                 while not stop.is_set():
                     if reconfiguring.is_set():
                         stop.wait(0.005)
@@ -810,11 +811,13 @@ def run(args, control=None):
                         if error==8:
                             counters["overflow"] += 1
                             discontinuity = True
+                            monitor_gap = True
                         if not len(iq):
                             continue
                         if control is not None:
                             # Raw IQ tap precedes the decode queue and packet detection.
-                            control.samples(iq,args.sample_rate,ts,error==8,center_freq=args.freq)
+                            control.samples(iq,args.sample_rate,ts,monitor_gap,center_freq=args.freq)
+                            monitor_gap = False
                         try:
                             iq_queue.put_nowait((iq,ts,discontinuity))
                             discontinuity = False
