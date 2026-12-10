@@ -1,5 +1,55 @@
 # Validation performed
 
+## IEEE 802.11p Traffic Generator — December 10, 2026
+
+- Full regression suite: **82 tests passed** (52 existing, unchanged, plus 30
+  in `tests/test_traffic.py`), three consecutive runs, launcher environment
+  with Numba. `--self-test` still passes.
+- Airtime model equals the sample length of `encode()` for all eight rates and
+  28..1530-byte PSDUs; generated CAM and generic frames decode bit-exactly with
+  the existing `Receiver` (FCS valid).
+- Wireshark/tshark 4.6.8: a 20 s scenario with 27 stations (vehicles, RSUs,
+  buses, generic 0–1448-byte payloads) produced 2914 frames with no malformed
+  packets or warnings, FCS good, 1698 CAMs decoded (716 with a low-frequency
+  container, 40 RSU containers). This check found and fixed one encoding
+  error before release (an extension bit wrongly added to
+  `YawRateConfidence`). A tshark test is included and skipped if tshark is
+  absent.
+- EDCA invariants under load (120 stations, AC_VO/AC_BE): every non-colliding
+  start at least AIFS after the previous busy period, colliding starts within
+  8 µs, busy time equal to the union of transmission intervals, conservation
+  generated = scheduled + dropped + unsent. AC_VO access delay < AC_BK under
+  saturation; immediate access on an idle medium; queue limit enforced.
+  Batch and incremental (50 ms steps) advancing give identical schedules.
+- Traffic models: periodic 10 Hz ±1 frame over 60 s; Poisson within 5σ;
+  ETSI CAM intervals 100..1000 ms in multiples of `T_CheckCamGen`, RSU 1 Hz,
+  low-frequency container every 500 ms; step/ramp workload levels and scaled
+  rates. A station's generation times are unchanged when other stations are
+  added (separate traffic and MAC random streams; the first implementation
+  failed this test and was fixed).
+- Replay: export → import → replay preserves MSDUs and relative timing;
+  speed factor, looping, pcapng with ns-resolution option, Ethernet
+  GeoNetworking, skipped non-GN frames.
+- Energy-detection occupancy: 30 % duty-cycle test signal measured as 30 %;
+  occupancy of the synthetic baseband within 2 points of the simulated busy
+  ratio.
+- Hardware path with a simulated UHD radio through the real `run()` TX
+  thread: bursts transmitted only after arming; refused without
+  `--traffic-hw-tx`, in demo mode, with wrong acknowledgement, excessive
+  duration, non-static workload or `tx_gain` above the limit; raising
+  `tx_gain` during a session aborts it; stopping the radio aborts it;
+  transmitted bursts decode to the scheduled PSDUs; generator bursts are
+  counted separately from UDP `TX`.
+- HTTP API on the demo server: configuration validation, real-time and batch
+  sessions, synthetic waterfall rows, all exports, trace upload, per-source
+  replay counts equal to the original trace, token/origin checks.
+- GUI: both scripts parse in JavaScriptCore and every element referenced by
+  the new tab exists in the page. **The new tab was not inspected in a
+  browser during this update**; check it visually before relying on it.
+- **No hardware transmission, on-air test or measurement with a connected
+  B200 was performed for this update.** Hardware-session timing, achievable
+  burst rate and measured occupancy on real hardware are unvalidated.
+
 ## Antenna controls, capture safety and diagnostics — November 30, 2026
 
 - Full regression suite: **48 tests passed**, using the launcher environment

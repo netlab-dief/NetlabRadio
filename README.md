@@ -5,6 +5,33 @@ browser GUI. It does not import GNU Radio, gr-foo, gr-ieee802-11, Gqrx or
 gr-fosphor. Numba is optional and accelerates Viterbi decoding; the launcher
 attempts to install it once.
 
+## IEEE 802.11p Traffic Generator
+
+The GUI has a second tab, **IEEE 802.11p Traffic Generator**, that emulates
+vehicular network traffic from up to 512 virtual ITS stations, each with its
+own MAC address and Station ID. It builds valid 802.11p frames (QoS Data in
+OCB mode, LLC/SNAP, GeoNetworking single-hop broadcast, BTP-B and synthetic
+CAMs or opaque payloads), replays PCAP/pcapng traces, and schedules frames
+with a simulated EDCA channel-access model (access categories, AIFS, random
+backoff, collisions). Periodic, randomized (Poisson/jitter), ETSI CAM
+triggering and trace-based models are available, with static, step and ramp
+workloads in offline simulation. The tab reports generated, scheduled and
+transmitted frames and measured RF occupancy separately, with per-station
+statistics, plots, spectrum/waterfall, PCAP and CSV export.
+
+It runs as an **offline simulation by default**. Hardware transmission is
+possible only for isolated, attenuated lab setups: the application must be
+started with `--traffic-hw-tx`, and each session is explicitly armed, bounded
+in duration, frame count and TX gain. One SDR is not equivalent to many
+independent radios. See [TRAFFIC_GENERATOR.md](TRAFFIC_GENERATOR.md) for
+the frame format, models, EDCA parameters, safeguards and limitations. It
+contains no DCC logic.
+
+```sh
+./avvia.command --gui-demo                       # then open the Traffic Generator tab
+./avvia.command --traffic-sim - --traffic-duration 30 --traffic-out results/
+```
+
 ## Manual frequency and bandwidth controls
 
 The GUI now accepts numeric radio settings, with the original channel and
@@ -152,8 +179,8 @@ those in `SDR/ieee80211p.py`:
 | `encoding` | The same eight BPSK, QPSK, 16QAM and 64QAM radio buttons |
 | `chan_est` | LS / LMS / Linear Comb / STA, connected to the decoder |
 | Constellation | Latest 480 samples from the 48 data subcarriers, blue, I/Q axes −2..+2, 100 ms refresh |
-| `pdu_length` | Slider 0..1500, default 500; no generator connected, as in the flowgraph |
-| `interval` | Slider 100..10000, default 1000; no generator connected, as in the flowgraph |
+| `pdu_length` | Slider 0..1500, default 500; no generator connected, as in the flowgraph (the Traffic Generator tab has its own settings) |
+| `interval` | Slider 100..10000, default 1000; no generator connected, as in the flowgraph (the Traffic Generator tab has its own settings) |
 
 The plot uses equalized symbols before the FCS check, at the same functional
 point as the original `carrier` connection. It can therefore show constellations

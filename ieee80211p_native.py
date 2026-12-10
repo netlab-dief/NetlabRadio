@@ -14,6 +14,7 @@ import ctypes as C
 import ctypes.util
 import dataclasses
 import functools
+import json
 import logging
 import math
 import os
@@ -762,7 +763,7 @@ def run(args, control=None):
     stop = control.stop_event if control is not None else threading.Event()
     failures = queue.Queue()
     iq_queue = queue.Queue(maxsize=args.queue_blocks)
-    counters = dict(rx=0,tx=0,overflow=0,dropped=0,crc_or_sync=0,detected=0,ltf=0,signal=0,service=0,fcs=0,pilots=0,decode_ms=0,decode_load=0)
+    counters = dict(rx=0,tx=0,traffic_tx=0,overflow=0,dropped=0,crc_or_sync=0,detected=0,ltf=0,signal=0,service=0,fcs=0,pilots=0,decode_ms=0,decode_load=0)
     if threading.current_thread() is threading.main_thread():
         for sig in (signal.SIGINT,signal.SIGTERM):
             signal.signal(sig,lambda *_: stop.set())
@@ -885,6 +886,26 @@ def run(args, control=None):
                         counters["tx"] += 1
                     LOG.info("TX payload %d B",len(payload))
             start(transmit_worker)
+            traffic = getattr(control,'traffic',None) if control is not None else None
+            if traffic is not None:
+                def traffic_tx_worker():
+                    # Bursts from the traffic generator: only while an armed hardware
+                    # session is active; limits are re-checked before every burst.
+                    while not stop.is_set():
+                        item = traffic.next_hw_burst(0.1)
+                        if item is None:
+                            continue
+                        with tx_lock:
+                            refusal = traffic.hw_check(args)
+                            if refusal:
+                                traffic.hw_refused(item,refusal)
+                                continue
+                            iq = encode(item.psdu,item.encoding,item.seed,args.amplitude)
+                            started = time.time()
+                            radio.transmit(iq)
+                            counters["traffic_tx"] += 1
+                        traffic.hw_transmitted(item,started)
+                start(traffic_tx_worker)
         LOG.info("Mode %s, %.3f MHz, %.1f MS/s; Ctrl-C to stop",args.mode,args.freq/1e6,args.sample_rate/1e6)
         LOG.info("UDP TX %s:%d -> radio; radio -> UDP %s:%d; PCAP %s",args.tx_host,args.tx_port,args.rx_host,args.rx_port,args.pcap)
         if control is not None:
@@ -1031,6 +1052,15 @@ def main():
     p.add_argument("--save-bad-fcs",action='store_true',help='Also save reconstructed bad-FCS frames, marked in Radiotap; never forwarded over UDP')
     p.add_argument("--block-size",type=int,default=65536)
     p.add_argument("--queue-blocks",type=int,default=32)
+    t = p.add_argument_group("IEEE 802.11p traffic generator (offline simulation by default)")
+    t.add_argument("--traffic-sim",metavar="CONFIG.json",help="Run an offline batch traffic simulation without a radio, then exit")
+    t.add_argument("--traffic-out",default="traffic_out",help="Output directory for --traffic-sim (PCAP, CSV, summary)")
+    t.add_argument("--traffic-trace",metavar="CAPTURE.pcap",help="PCAP/pcapng trace for pcap messages or trace replay with --traffic-sim")
+    t.add_argument("--traffic-duration",type=float,help="Override duration_s of --traffic-sim, seconds")
+    t.add_argument("--traffic-hw-tx",action="store_true",help="Allow armed hardware transmission of generated traffic (isolated, attenuated RF lab only)")
+    t.add_argument("--traffic-max-duration",type=float,default=30.,help="Maximum hardware traffic session in seconds (<=600)")
+    t.add_argument("--traffic-max-tx-gain",type=float,default=0.5,help="Highest normalized tx_gain allowed for hardware traffic")
+    t.add_argument("--traffic-max-frames",type=int,default=20000,help="Maximum bursts per hardware traffic session")
     args = p.parse_args()
     if not math.isfinite(args.freq) or not 70e6<=args.freq<=6e9:
         p.error('freq must be between 70e6 and 6e9 Hz')
@@ -1048,9 +1078,19 @@ def main():
     for port in (args.tx_port,args.rx_port):
         if not 1<=port<=65535:
             p.error("UDP port must be 1..65535")
+    if not 0<args.traffic_max_duration<=600 or not 0<=args.traffic_max_tx_gain<=1 or args.traffic_max_frames<1:
+        p.error("traffic-max-duration in (0,600], traffic-max-tx-gain in [0,1], traffic-max-frames >=1")
+    if args.traffic_duration is not None and not 0.1<=args.traffic_duration<=3600:
+        p.error("traffic-duration must be 0.1..3600 s")
     logging.basicConfig(level=logging.INFO,format="%(asctime)s %(levelname)s %(message)s")
     if args.self_test:
         self_test()
+    elif args.traffic_sim:
+        import its_traffic
+        summary = its_traffic.run_headless(None if args.traffic_sim=="-" else args.traffic_sim,args.traffic_out,
+                                           sys.modules[__name__],args.traffic_trace,args.traffic_duration,args.freq)
+        print(json.dumps(summary,indent=2))
+        print(f"Offline simulation only: no RF transmitted. Results in {Path(args.traffic_out).resolve()}")
     elif (args.gui or args.gui_demo) and not args.no_gui:
         from gui import launch
         launch(args,sys.modules[__name__])

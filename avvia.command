@@ -20,7 +20,7 @@ if [[ ! -f .venv/.numba-attempted ]]; then
 fi
 sdr_offline=0
 for sdr_arg in "$@"; do
-  if [[ "$sdr_arg" == --self-test || "$sdr_arg" == --help || "$sdr_arg" == -h || "$sdr_arg" == --gui-demo ]]; then
+  if [[ "$sdr_arg" == --self-test || "$sdr_arg" == --help || "$sdr_arg" == -h || "$sdr_arg" == --gui-demo || "$sdr_arg" == --traffic-sim ]]; then
     sdr_offline=1
   fi
 done
@@ -49,7 +49,7 @@ if [[ "$sdr_offline" == 0 && ! -d /opt/homebrew/share/uhd/images && ! -d /usr/lo
 fi
 sdr_gui=1
 for sdr_arg in "$@"; do
-  if [[ "$sdr_arg" == --no-gui || "$sdr_arg" == --self-test || "$sdr_arg" == --help || "$sdr_arg" == -h ]]; then
+  if [[ "$sdr_arg" == --no-gui || "$sdr_arg" == --self-test || "$sdr_arg" == --help || "$sdr_arg" == -h || "$sdr_arg" == --traffic-sim ]]; then
     sdr_gui=0
   fi
 done

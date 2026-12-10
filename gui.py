@@ -19,6 +19,8 @@ import time
 import webbrowser
 from urllib.parse import urlsplit, parse_qs
 
+import its_traffic
+
 ENCODINGS = ['BPSK 1/2','BPSK 3/4','QPSK 1/2','QPSK 3/4',
              '16QAM 1/2','16QAM 3/4','64QAM 2/3','64QAM 3/4']
 EQUALIZERS = ['LS','LMS','Linear Comb','STA']
@@ -224,6 +226,25 @@ class Control(logging.Handler):
         self.version=0
         self.demo=bool(args.gui_demo)
         self.signal_monitor=SignalMonitor(modem.np)
+        # Offline simulation by default; hardware bursts need --traffic-hw-tx and arming.
+        self.traffic=its_traffic.TrafficController(
+            modem,lambda:SignalMonitor(modem.np),self.radio_state,self.rx_spectrum,self.waterfall,
+            hw_enabled=bool(getattr(args,'traffic_hw_tx',False)) and not self.demo,
+            hw_max_duration=getattr(args,'traffic_max_duration',30.),
+            hw_max_tx_gain=getattr(args,'traffic_max_tx_gain',.5),
+            hw_max_frames=getattr(args,'traffic_max_frames',20000),
+            frequency=getattr(args,'freq',5860e6))
+
+    def radio_state(self):
+        with self.lock:
+            return {'running':self.running,'ready':self.is_ready,'demo':self.demo,
+                    'mode':getattr(self.args,'mode','trx'),'applied':dict(self.actual)}
+
+    def rx_spectrum(self):
+        with self.lock:
+            latest=self.signal_monitor.latest
+            if latest is None:return None
+            return dict(latest['spectrum'],age_s=max(0.,time.monotonic()-latest['updated_monotonic']))
 
     def emit(self,record):
         with self.lock:
@@ -238,6 +259,8 @@ class Control(logging.Handler):
         with self.lock:
             self.signal_monitor.feed(iq,sample_rate,timestamp,gap,
                                      center_freq=self.actual['freq'] if center_freq is None else center_freq)
+        # Energy-detection occupancy of whatever the RX path delivers (or the demo loopback).
+        self.traffic.measure(iq,sample_rate,'demo' if self.demo else 'rx')
 
     def waterfall(self,after=0):
         with self.lock:
@@ -327,6 +350,7 @@ class Control(logging.Handler):
                 self.running=False
                 self.is_ready=False
                 if not self.error:self.status='Fermo'
+            self.traffic.radio_stopped()
 
     def _demo(self,args):
         """Explicit RF-free loopback; never used as a fallback for hardware errors."""
@@ -365,6 +389,7 @@ class Control(logging.Handler):
             if self.running:self.status='Arresto…'
 
     def close(self):
+        self.traffic.close()
         self.stop()
         if self.worker:self.worker.join(timeout=12)
 
@@ -391,10 +416,11 @@ def make_server(control,port=0):
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self,*_):pass
 
-        def reply(self,status,data,content_type='application/json'):
+        def reply(self,status,data,content_type='application/json',filename=None):
             payload=data if isinstance(data,bytes) else json.dumps(data,allow_nan=False).encode()
             self.send_response(status)
             self.send_header('Content-Type',content_type)
+            if filename:self.send_header('Content-Disposition',f'attachment; filename="{filename}"')
             self.send_header('Content-Length',str(len(payload)))
             self.send_header('Cache-Control','no-store')
             self.send_header('X-Content-Type-Options','nosniff')
@@ -408,11 +434,26 @@ def make_server(control,port=0):
             if not self.authorized_host():return self.reply(403,{'error':'Host non ammesso'})
             if self.path=='/':return self.reply(200,html,'text/html; charset=utf-8')
             if self.path=='/api/state':return self.reply(200,control.snapshot())
-            if urlsplit(self.path).path=='/api/waterfall':
+            path,query=urlsplit(self.path).path,parse_qs(urlsplit(self.path).query)
+            if path=='/api/waterfall':
                 try:
-                    after=int(parse_qs(urlsplit(self.path).query).get('after',['0'])[0])
+                    after=int(query.get('after',['0'])[0])
                     if not 0<=after<2**63:raise ValueError('Cursore non valido')
                     return self.reply(200,control.waterfall(after))
+                except ValueError as exc:return self.reply(400,{'error':str(exc)})
+            if path.startswith('/api/traffic'):
+                try:
+                    source=query.get('source',['auto'])[0]
+                    if source not in ('auto','rx','synthetic'):raise ValueError('Sorgente non valida')
+                    if path=='/api/traffic':return self.reply(200,control.traffic.snapshot(source))
+                    if path=='/api/traffic/waterfall':
+                        after=int(query.get('after',['0'])[0])
+                        if not 0<=after<2**63:raise ValueError('Cursore non valido')
+                        return self.reply(200,control.traffic.waterfall(after,'rx' if source=='rx' else 'synthetic'))
+                    if path=='/api/traffic/export':
+                        kind=query.get('kind',[''])[0]
+                        body,content_type=control.traffic.export(kind)
+                        return self.reply(200,body,content_type,'its_traffic_'+kind.replace('.pcap','_frames.pcap'))
                 except ValueError as exc:return self.reply(400,{'error':str(exc)})
             self.reply(404,{'error':'Non trovato'})
 
@@ -421,16 +462,29 @@ def make_server(control,port=0):
             if (not self.authorized_host() or self.headers.get('X-Control-Token')!=token or
                 self.headers.get('Origin',expected)!=expected):
                 return self.reply(403,{'error':'Richiesta non autorizzata'})
+            if self.path=='/api/traffic/trace':
+                try:
+                    length=int(self.headers.get('Content-Length','0'))
+                    if not 0<length<=64*1024*1024:raise ValueError('File PCAP vuoto o oltre 64 MB')
+                    name=Path(self.headers.get('X-Trace-Name','trace.pcap')).name[:120] or 'trace.pcap'
+                    return self.reply(200,{'ok':True,'trace':control.traffic.load_trace(self.rfile.read(length),name)})
+                except (ValueError,TypeError) as exc:return self.reply(400,{'error':str(exc)})
             if self.path!='/api/action':return self.reply(404,{'error':'Non trovato'})
             try:
                 length=int(self.headers.get('Content-Length','0'))
-                if not 0<length<=8192:raise ValueError('Richiesta troppo grande o vuota')
+                if not 0<length<=65536:raise ValueError('Richiesta troppo grande o vuota')
                 body=json.loads(self.rfile.read(length))
                 if not isinstance(body,dict):raise ValueError('Oggetto JSON atteso')
                 action=body.get('action')
                 if action=='configure':control.configure(body.get('settings'))
                 elif action=='start':control.start()
                 elif action=='stop':control.stop()
+                elif action=='traffic_configure':control.traffic.configure(body.get('settings'))
+                elif action=='traffic_start':
+                    options=body.get('settings') or {}
+                    if not isinstance(options,dict):raise ValueError('Opzioni non valide')
+                    control.traffic.start(options.get('mode'),options.get('acknowledge'),options.get('duration_s'))
+                elif action=='traffic_stop':control.traffic.stop()
                 else:raise ValueError('Azione sconosciuta')
                 self.reply(200,{'ok':True})
             except (ValueError,TypeError) as exc:
