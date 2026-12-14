@@ -1048,7 +1048,7 @@ def main():
     p.add_argument("--lo-offset",type=float,default=0)
     p.add_argument("--encoding",type=int,choices=range(8),default=3)
     p.add_argument("--chan-est",type=int,choices=range(4),default=0)
-    p.add_argument("--amplitude",type=float,default=0.15)
+    p.add_argument("--amplitude",type=float,default=0.3,help="Digital RMS level of TX bursts (fraction of DAC full scale); peaks are kept below 0.95, so values above ~0.31 change nothing")
     p.add_argument("--threshold",type=float,default=0.72)
     p.add_argument("--src",type=parse_mac,default=bytes.fromhex("04e548203bc8"))
     p.add_argument("--dst",type=parse_mac,default=b"\xff"*6)
@@ -1066,7 +1066,7 @@ def main():
     t.add_argument("--traffic-hw-tx",action="store_true",help="Accepted for compatibility; has no effect")
     t.add_argument("--traffic-no-hw-tx",action="store_true",help="Disable the traffic generator entirely")
     t.add_argument("--traffic-max-duration",type=float,default=30.,help="Maximum traffic generator session in seconds (<=600)")
-    t.add_argument("--traffic-max-tx-gain",type=float,default=0.5,help="Highest normalized tx_gain allowed for the traffic generator")
+    t.add_argument("--traffic-max-tx-gain",type=float,default=0.85,help="Highest normalized tx_gain allowed for the traffic generator")
     t.add_argument("--traffic-max-frames",type=int,default=20000,help="Maximum bursts per traffic generator session")
     args = p.parse_args()
     if not math.isfinite(args.freq) or not 70e6<=args.freq<=6e9:

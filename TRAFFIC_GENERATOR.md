@@ -257,7 +257,7 @@ before every burst.
    `--traffic-hw-tx` is still accepted and has no effect.
 2. The radio must be running in `tx` or `trx` mode (SDR Modem mode), at exactly
    10 MS/s\*.
-3. `tx_gain` must not exceed `--traffic-max-tx-gain` (default 0.5)\*; raising
+3. `tx_gain` must not exceed `--traffic-max-tx-gain` (default 0.85)\*; raising
    it during a session stops the session.
 4. Explicit acknowledgement (checkbox plus browser confirmation; the API
    requires the string `ISOLATED-ATTENUATED-LAB`).

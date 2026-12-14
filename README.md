@@ -387,7 +387,10 @@ restarting. TX/RX is the only supported B200 transmit connector.
 ```
 
 Gains are normalized to 0..1, as in the original USRP source/sink blocks.
-The default digital amplitude is 0.15, separate from RF gain. Each TX burst
+The default digital amplitude (`--amplitude`) is 0.3, the RMS level of the
+samples relative to DAC full scale (about −10.5 dBFS), separate from RF gain.
+Bursts whose peak would exceed 0.95 are scaled down, so values above about
+0.31 have no further effect; adjust output power with `tx_gain`. Each TX burst
 has zero padding, and the UHD BURST_ACK is checked. Asynchronous errors and
 timeouts stop the application with an error, without counting a successful TX.
 
