@@ -1138,7 +1138,7 @@ class TrafficController:
     """One transmission session at a time, fed to the modem's TX thread."""
 
     def __init__(self, phy, radio_state=None, rx_spectrum=None, rx_waterfall=None, enabled=True,
-                 max_duration=30., max_tx_gain=.85, max_frames=20000, frequency=5860e6):
+                 max_duration=30., max_tx_gain=.9, max_frames=20000, frequency=5860e6):
         self.phy = phy
         self.radio_state = radio_state or (lambda: {})
         self.rx_spectrum = rx_spectrum

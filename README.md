@@ -171,7 +171,7 @@ those in `SDR/ieee80211p.py`:
 
 | Element | Implementation |
 |---|---|
-| `tx_gain` | Slider and numeric value, 0..1, step 0.01, default 1 |
+| `tx_gain` | Slider and numeric value, 0..1, step 0.01, default 0.9 |
 | `samp_rate` | Numeric MS/s input; 5 / 10 / 20 presets retained, plus 30.72 / 40 / 50 / 56 / 61.44 for wide-span spectrum viewing; default 10 |
 | `lo_offset` | 0 / 6000000 / 11000000 Hz |
 | RX `gain` | Slider and numeric value, 0..1, step 0.01, default 0.75 |

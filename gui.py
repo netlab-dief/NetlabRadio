@@ -235,7 +235,7 @@ class Control(logging.Handler):
             modem,self.radio_state,self.rx_spectrum,self.waterfall,
             enabled=not getattr(args,'traffic_no_hw_tx',False) and not self.demo,
             max_duration=getattr(args,'traffic_max_duration',30.),
-            max_tx_gain=getattr(args,'traffic_max_tx_gain',.85),
+            max_tx_gain=getattr(args,'traffic_max_tx_gain',.9),
             max_frames=getattr(args,'traffic_max_frames',20000),
             frequency=getattr(args,'freq',5860e6))
 

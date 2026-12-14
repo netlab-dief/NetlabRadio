@@ -1042,7 +1042,7 @@ def main():
     p.add_argument("--device",default="type=b200")
     p.add_argument("--uhd-library")
     p.add_argument("--rx-gain",type=float,default=0.75,help="Normalized gain, 0..1")
-    p.add_argument("--tx-gain",type=float,default=1.0,help="Normalized gain, 0..1")
+    p.add_argument("--tx-gain",type=float,default=0.9,help="Normalized gain, 0..1")
     p.add_argument("--rx-antenna",choices=('RX2','TX/RX'),default="RX2",help="Receive connector: match the physical antenna; TX uses TX/RX")
     p.add_argument("--tx-antenna",choices=('TX/RX',),default="TX/RX")
     p.add_argument("--lo-offset",type=float,default=0)
@@ -1066,7 +1066,7 @@ def main():
     t.add_argument("--traffic-hw-tx",action="store_true",help="Accepted for compatibility; has no effect")
     t.add_argument("--traffic-no-hw-tx",action="store_true",help="Disable the traffic generator entirely")
     t.add_argument("--traffic-max-duration",type=float,default=30.,help="Maximum traffic generator session in seconds (<=600)")
-    t.add_argument("--traffic-max-tx-gain",type=float,default=0.85,help="Highest normalized tx_gain allowed for the traffic generator")
+    t.add_argument("--traffic-max-tx-gain",type=float,default=0.9,help="Highest normalized tx_gain allowed for the traffic generator")
     t.add_argument("--traffic-max-frames",type=int,default=20000,help="Maximum bursts per traffic generator session")
     args = p.parse_args()
     if not math.isfinite(args.freq) or not 70e6<=args.freq<=6e9:

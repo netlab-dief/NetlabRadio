@@ -166,7 +166,7 @@ pre{font:11px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--s
  <section class="card">
   <div class="card-head"><h2>Gain &amp; antennas</h2></div>
   <div class="field"><label for="rx_gain">RX gain <small>normalized 0–1</small></label><div class="slider"><input data-range="rx_gain" aria-label="RX gain slider" type="range" min="0" max="1" step="0.01" value="0.75"><input id="rx_gain" type="number" min="0" max="1" step="0.01" value="0.75"></div></div>
-  <div class="field"><label for="tx_gain">TX gain <small>normalized 0–1</small></label><div class="slider"><input data-range="tx_gain" aria-label="TX gain slider" type="range" min="0" max="1" step="0.01" value="1"><input id="tx_gain" type="number" min="0" max="1" step="0.01" value="1"></div></div>
+  <div class="field"><label for="tx_gain">TX gain <small>normalized 0–1</small></label><div class="slider"><input data-range="tx_gain" aria-label="TX gain slider" type="range" min="0" max="1" step="0.01" value="0.9"><input id="tx_gain" type="number" min="0" max="1" step="0.01" value="0.9"></div></div>
   <div class="field"><div class="input-row"><label for="rx_antenna">RX port</label><select id="rx_antenna"><option value="RX2">RX2</option><option value="TX/RX">TX/RX</option></select><label for="tx_antenna">TX port</label><select id="tx_antenna"><option value="TX/RX">TX/RX</option></select></div>
    <p class="hint">The B200 transmits on TX/RX. With two antennas receive on RX2; with a single antenna on TX/RX select TX/RX.</p></div>
   <label class="check"><input id="save_bad_fcs" type="checkbox">Also save frames with bad FCS</label>
