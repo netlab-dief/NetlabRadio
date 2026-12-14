@@ -56,6 +56,20 @@ class SignalTests(unittest.TestCase):
         self.assertEqual(w['center_hz'],5890e6)
         self.assertEqual(len(w['rows']),1)
 
+    def test_overflow_gaps_keep_waterfall_history(self):
+        # Frequent overflows at high sample rates must not wipe the waterfall.
+        mon=gui.SignalMonitor(m.np)
+        tone=m.np.ones(2048,complex)
+        mon.feed(tone,40e6,center_freq=2412e6,now=0)
+        first=mon.waterfall_snapshot()
+        for i in range(1,6):mon.feed(tone,40e6,gap=True,center_freq=2412e6,now=i*.11)
+        w=mon.waterfall_snapshot()
+        self.assertEqual(w['epoch'],first['epoch'])
+        self.assertEqual(len(w['rows']),6)
+        self.assertEqual(w['center_hz'],2412e6)
+        mon.reset()
+        self.assertEqual(mon.waterfall_snapshot()['rows'],[])
+
     def test_waterfall_history_is_bounded_and_reset_clears_it(self):
         mon=gui.SignalMonitor(m.np)
         tone=m.np.ones(64,complex)

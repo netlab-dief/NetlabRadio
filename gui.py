@@ -48,6 +48,14 @@ class SignalMonitor:
             self.last_emit=None
             self.latest=None
             self.history_segment=0
+            # An overflow gap keeps the frequency axis, so the waterfall and max hold
+            # survive it (missing FFTs stay dark); only a full reset or a retune
+            # (detected in spectrum()) starts a new waterfall epoch.
+            self.spectrum_peak=None
+            self.spectrum_key=None
+            self.waterfall_rows=collections.deque(maxlen=300)
+            self.waterfall_seq=getattr(self,'waterfall_seq',0)
+            self.waterfall_epoch=getattr(self,'waterfall_epoch',0)+1
         else:
             self.history_segment+=1
         self.count=0
@@ -55,11 +63,6 @@ class SignalMonitor:
         self.peak=0.
         self.component_peak=0.
         self.wave=[]
-        self.spectrum_peak=None
-        self.spectrum_key=None
-        self.waterfall_rows=collections.deque(maxlen=300)
-        self.waterfall_seq=getattr(self,'waterfall_seq',0)
-        self.waterfall_epoch=getattr(self,'waterfall_epoch',0)+1
         self.version+=1
 
     def spectrum(self,iq,sample_rate,center_freq):
