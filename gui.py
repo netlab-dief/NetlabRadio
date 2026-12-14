@@ -242,7 +242,9 @@ class Control(logging.Handler):
     def radio_state(self):
         with self.lock:
             return {'running':self.running,'ready':self.is_ready,'demo':self.demo,
-                    'mode':getattr(self.args,'mode','trx'),'applied':dict(self.actual)}
+                    'mode':getattr(self.args,'mode','trx'),
+                    'settings_pending':not self.commands.empty(),
+                    'applied':dict(self.actual,amplitude=getattr(self.args,'amplitude',.15))}
 
     def rx_spectrum(self):
         with self.lock:
@@ -304,7 +306,9 @@ class Control(logging.Handler):
 
     def configure(self,settings):
         values=validated(settings)
-        with self.lock:
+        with self.traffic.lock, self.lock:
+            if self.traffic.active and self.traffic.mode == 'deterministic':
+                raise ValueError('Stop the deterministic scenario before changing radio settings')
             self.config.update(values)
             if self.running:
                 # Full snapshots preserve simultaneous edits from distinct widgets.
@@ -482,10 +486,15 @@ def make_server(control,port=0):
                 elif action=='start':control.start()
                 elif action=='stop':control.stop()
                 elif action=='traffic_configure':control.traffic.configure(body.get('settings'))
+                elif action=='traffic_prepare':
+                    options=body.get('settings') or {}
+                    if not isinstance(options,dict):raise ValueError('Invalid options')
+                    control.traffic.prepare(options.get('duration_s'))
+                elif action=='traffic_cancel_prepare':control.traffic.stop()
                 elif action=='traffic_start':
                     options=body.get('settings') or {}
                     if not isinstance(options,dict):raise ValueError('Invalid options')
-                    control.traffic.start(options.get('acknowledge'),options.get('duration_s'))
+                    control.traffic.start(options.get('acknowledge'),options.get('duration_s'),options.get('mode','live'))
                 elif action=='traffic_stop':control.traffic.stop()
                 else:raise ValueError('Azione sconosciuta')
                 self.reply(200,{'ok':True})

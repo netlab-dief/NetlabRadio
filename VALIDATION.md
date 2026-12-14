@@ -1,5 +1,24 @@
 # Validation performed
 
+## Repeatable IQ in RAM — December 14, 2026
+
+- Sample-index planning and repeated frozen IQ verified without file I/O;
+  decoded frames match the planned PSDUs, including across streaming blocks.
+- Deterministic overload/drop handling, RAM/frame/log limits, cancellation,
+  template isolation and repeat sessions covered by automated tests.
+- Simulated UHD C API verifies the device-clock timestamp, continuous samples,
+  first SOB/last EOB, final ACK, error invalidation and cleanup fault latch.
+- Real modem TX worker with a fake radio verifies repeated identical IQ,
+  exclusion of UDP traffic and refusal of concurrent radio edits. HTTP tests
+  cover offline preparation and invalidation.
+- Browser demo: prepared a 10 s scenario (332 frames, 28.8 MiB reservation),
+  verified ready state and invalidation warning after a seed edit. No browser
+  console errors. Both scripts parse and DOM references resolve.
+- Full suite: **97 tests passed**, including coding-reference and UHD ABI checks.
+  **No RF transmission was performed for this update.** Sample-relative timing,
+  sustained streaming and analog reproducibility must still be measured on a
+  B200 with an independent receiver in an attenuated RF setup.
+
 ## Traffic generator transmits for real; simulation removed — December 14, 2026
 
 - The offline simulation is gone: no EDCA simulator, batch/real-time modes,

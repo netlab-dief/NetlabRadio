@@ -881,14 +881,15 @@ class Generator:
             return frame
         return None
 
-    def mark(self, frame, status, tx_unix=0.):
+    def mark(self, frame, status, tx_unix=0., tx_offset_ns=None):
         s = self.stations[frame.station]
         frame.status = status
         s.stats[status] += 1
         self.totals[status] += 1
         if status == 'transmitted':
             frame.tx_unix = tx_unix
-            delay = (tx_unix - self.epoch) * 1000 - frame.gen_ns / 1e6
+            offset = int((tx_unix - self.epoch) * 1e9) if tx_offset_ns is None else tx_offset_ns
+            delay = (offset - frame.gen_ns) / 1e6
             frame.delay_ms = delay
             s.delay_sum += delay
             s.delay_max = max(s.delay_max, delay)
@@ -897,7 +898,7 @@ class Generator:
             self.totals['airtime_ns'] += frame.airtime_ns
             self.totals['delay_sum'] += delay
             self.totals['delay_max'] = max(self.totals['delay_max'], delay)
-            index = self._bin(int((tx_unix - self.epoch) * 1e9))
+            index = self._bin(offset)
             self.series['transmitted'][index] += 1
             self.series['airtime_ns'][index] += frame.airtime_ns
         else:
@@ -1162,7 +1163,17 @@ class TrafficController:
         self.active = False
         self.rx_meter = OccupancyMeter(source='rx')
         self.rx_mark = (0, 0)
+        self.live_inflight = 0
         self.run_id = 0
+        self.scenario = None
+        self.mode = 'live'
+        self.scenario_pending = False
+        self.scenario_claimed = False
+        self.scheduled_unix = None
+        self.scheduled_mono = None
+        self.run_valid = None
+        self.run_progress = 0.
+        self.run_radio = None
 
     # -- configuration --------------------------------------------------------
     def configure(self, config):
@@ -1170,6 +1181,7 @@ class TrafficController:
             if self.running():
                 raise ValueError('Stop the generator before changing it')
             self.config = validate_config(config, self.trace)
+            self.scenario = None
 
     def load_trace(self, data, name='trace.pcap'):
         trace = Trace(data, name)
@@ -1177,10 +1189,111 @@ class TrafficController:
             if self.running():
                 raise ValueError('Stop the generator before uploading a trace')
             self.trace = trace
+            self.scenario = None
             return trace.summary
 
     def running(self):
-        return self.thread is not None and self.thread.is_alive()
+        return self.active or self.live_inflight > 0 or (self.thread is not None and self.thread.is_alive())
+
+    def prepare(self, duration, amplitude=None):
+        import deterministic_tx as dt
+        with self.cond:
+            if self.running() or self.active:
+                raise ValueError('Stop the generator before preparing a scenario')
+            duration = _number(duration, 'duration', .1, self.limits['max_duration_s'])
+            applied = self.radio_state().get('applied', {})
+            amplitude = float(applied.get('amplitude', .15) if amplitude is None else amplitude)
+            if not math.isfinite(amplitude) or not 0 < amplitude <= 1:
+                raise ValueError('Amplitude must be in (0, 1]')
+            self.scenario = None
+            self.gen = None
+            self.error = ''
+            self.scheduled_unix = self.scheduled_mono = None
+            self.run_valid = None
+            self.run_radio = None
+            self.mode = 'deterministic'
+            self.state = 'preparing'
+            self.duration_s = duration
+            self.stop_event = threading.Event()
+            config, trace = self.config, self.trace
+            def build():
+                try:
+                    scenario = dt.prepare(config, trace, duration, amplitude, self.phy,
+                                          self.limits['max_frames'], self.stop_event)
+                    with self.cond:
+                        if self.stop_event.is_set():
+                            self.state = 'stopped'
+                        else:
+                            self.scenario = scenario
+                            self.state = 'ready'
+                except InterruptedError:
+                    with self.cond:
+                        self.state = 'stopped'
+                except Exception as exc:
+                    with self.cond:
+                        self.error = str(exc)
+                        self.state = 'error'
+            self.thread = threading.Thread(target=build, daemon=True, name='scenario-prepare')
+            self.thread.start()
+
+    def next_scenario(self):
+        with self.cond:
+            if self.active and self.scenario_pending:
+                self.scenario_pending = False
+                self.scenario_claimed = True
+                return self.scenario
+        return None
+
+    def scenario_scheduled(self, unix, mono):
+        with self.cond:
+            self.scheduled_unix = unix
+            self.scheduled_mono = mono
+            self.state = 'scheduled'
+
+    def finish_scenario(self, error=None):
+        with self.cond:
+            if not self.active:
+                return
+            self.run_valid = error is None
+            self.run_progress = (min(1., max(0., time.monotonic() - self.scheduled_mono) / self.duration_s)
+                                 if self.scheduled_mono is not None else 0.)
+            if error is None:
+                self.run_progress = 1.
+                frames = {f.uid: f for f in self.gen.log}
+                for e in self.scenario.entries:
+                    # Export content-relative time; actual hardware start is
+                    # recorded separately and must not rewrite CAM timestamps.
+                    self.gen.mark(frames[e.uid], 'transmitted', self.gen.epoch + e.offset / SAMPLE_RATE,
+                                  tx_offset_ns=e.offset * 100)
+                self.state = 'completed'
+            else:
+                for f in self.gen.log:
+                    if f.status == 'planned':
+                        self.gen.mark(f, 'not_sent')
+                self.error = str(error)
+                self.state = 'stopped' if isinstance(error, InterruptedError) else 'error'
+            self.active = False
+            self.scenario_pending = False
+            self.cond.notify_all()
+
+    def _watch_scenario(self):
+        while True:
+            with self.cond:
+                if not self.active:
+                    return
+                radio = self.radio_state()
+                if not radio.get('running') or not radio.get('ready'):
+                    self.stop_event.set()
+                if self.stop_event.is_set() and not self.scenario_claimed:
+                    self.finish_scenario(InterruptedError('Scenario stopped before transmission'))
+                    return
+                if self.scheduled_mono is not None:
+                    now = time.monotonic() - self.scheduled_mono
+                    if now >= 0:
+                        self.state = 'running'
+                        self.run_progress = min(1., now / self.duration_s)
+                        self._sample_rx(min(int(now * 1e9), int(self.duration_s * 1e9) - 1))
+                self.cond.wait(.02)
 
     # -- RX measurement ---------------------------------------------------------
     def measure(self, iq, sample_rate, source='rx'):
@@ -1240,11 +1353,12 @@ class TrafficController:
         with self.cond:
             while True:
                 wait = timeout
-                if self.active:
+                if self.active and self.mode == 'live':
                     now = min(self._now_ns(), int(self.duration_s * 1e9))
                     self.gen.generate_until(now)
                     frame = self.gen.pop_ready(now, int(self.config['max_wait_ms'] * 1e6))
                     if frame is not None:
+                        self.live_inflight += 1
                         return frame
                     wait = (self.gen.next_event_ns() - now) / 1e9
                 remaining = deadline - time.monotonic()
@@ -1255,25 +1369,69 @@ class TrafficController:
     def transmitted(self, frame, started_unix):
         with self.lock:
             self.gen.mark(frame, 'transmitted', started_unix)
+            self.live_inflight -= 1
 
     def refused(self, frame, reason):
         with self.lock:
             self.gen.mark(frame, 'refused')
+            self.live_inflight -= 1
             if reason != 'generator not active':
                 self.error = self.error or f'Generator interrupted: {reason}'
                 self.stop_event.set()
 
     # -- sessions -------------------------------------------------------------------
-    def start(self, acknowledge=None, duration=None):
+    def start(self, acknowledge=None, duration=None, mode='live'):
         with self.lock:
             if self.running():
                 raise ValueError('Generator already running')
+            if mode not in ('live', 'deterministic'):
+                raise ValueError('Unknown transmission mode')
+            if mode == 'deterministic':
+                if self.scenario is None:
+                    raise ValueError('Prepare a scenario first')
+                if duration is not None:
+                    requested = _number(duration, 'duration', .1, HW_DURATION_CAP_S)
+                    if math.ceil(requested * SAMPLE_RATE) != self.scenario.total_samples:
+                        raise ValueError('Duration changed: prepare the scenario again')
+                duration = self.scenario.duration
             if duration is None:
                 raise ValueError('Duration required')
             duration = _number(duration, 'durata', .1, HW_DURATION_CAP_S)
             refusal = self.refusal(acknowledge if acknowledge is not None else '', duration)
             if refusal:
                 raise ValueError(refusal)
+            if mode == 'deterministic':
+                radio = self.radio_state()
+                if radio.get('settings_pending'):
+                    raise ValueError('Wait until pending radio settings have been applied')
+                applied = radio.get('applied', {})
+                if applied.get('amplitude', .15) != self.scenario.amplitude:
+                    raise ValueError('Amplitude changed: prepare the scenario again')
+                self.stop_event = threading.Event()
+                self.mode = mode
+                self.state = 'arming'
+                self.error = ''
+                self.duration_s = duration
+                self.run_id += 1
+                self.gen = None
+                self.gen = self.scenario.new_run()
+                self.started_mono = time.monotonic()
+                self.deadline = self.started_mono + duration + 3.
+                self.scheduled_unix = self.scheduled_mono = None
+                self.run_valid = None
+                self.run_progress = 0.
+                self.run_radio = dict(applied)
+                self.rx_mark = self.rx_meter.totals()
+                self.scenario_pending = True
+                self.scenario_claimed = False
+                self.active = True
+                self.thread = threading.Thread(target=self._watch_scenario, daemon=True, name='scenario-session')
+                self.thread.start()
+                return
+            self.mode = 'live'
+            self.scheduled_unix = self.scheduled_mono = None
+            self.run_radio = None
+            self.run_valid = None
             self.stop_event = threading.Event()
             self.state = 'running'
             self.error = ''
@@ -1339,9 +1497,17 @@ class TrafficController:
             if measured is not None and (radio.get('demo') or measured['source'] == 'demo'):
                 measured['source'] = 'demo'
             summary = gen.summary() if gen else None
+            if summary is not None and self.mode == 'deterministic':
+                summary['pending_confirmation'] = len(self.scenario.entries) if self.active and self.scenario else 0
             return {'state': self.state, 'running': self.running(), 'error': self.error,
+                    'mode': self.mode, 'scenario': self.scenario.describe() if self.scenario else None,
+                    'run_valid': self.run_valid, 'scheduled_unix': self.scheduled_unix,
+                    'run_radio': self.run_radio,
                     'config': self.config, 'duration_s': self.duration_s,
-                    'progress': min(1., summary['elapsed_s'] / self.duration_s) if summary and self.duration_s else 0,
+                    'progress': (self.run_progress
+                                 if self.mode == 'deterministic' and self.scheduled_mono is not None
+                                 else min(1., summary['elapsed_s'] / self.duration_s)
+                                 if summary and self.duration_s and self.mode == 'live' else 0),
                     'trace': self.trace.summary if self.trace else None,
                     'summary': summary, 'stations': gen.station_rows() if gen else [],
                     'series': gen.series_rows(600) if gen else [],
@@ -1374,6 +1540,12 @@ class TrafficController:
                 return series_csv(gen), 'text/csv; charset=utf-8'
             if kind == 'summary.json':
                 body = {'state': self.state, 'duration_s': self.duration_s, 'config': self.config,
+                        'mode': self.mode, 'scenario': self.scenario.describe() if self.scenario else None,
+                        'run_valid': self.run_valid, 'scheduled_unix': self.scheduled_unix,
+                        'run_radio': self.run_radio,
+                        'schedule': [{'uid': e.uid, 'preamble_sample': e.offset,
+                                      'samples': len(e.iq)} for e in self.scenario.entries]
+                                    if self.mode == 'deterministic' and self.scenario else None,
                         'summary': gen.summary(), 'measured_occupancy': self.rx_meter.snapshot(),
                         'trace': self.trace.summary if self.trace else None}
                 return json.dumps(body, indent=2).encode(), 'application/json'

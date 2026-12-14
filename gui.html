@@ -289,8 +289,12 @@ pre{font:11px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--s
  <div class="transmit-row">
   <div class="field"><label for="tg_duration">Duration <small>s</small></label><input id="tg_duration" type="number" min="0.1" step="any" value="10"></div>
   <div class="field"><label for="tg_max_wait">Max queue wait <small>ms</small></label><input id="tg_max_wait" type="number" min="1" max="10000" step="1"></div>
-  <button id="tg_start" class="btn-primary" disabled>Start generator</button>
+  <div class="field"><label for="tg_mode">Transmission</label><select id="tg_mode"><option value="deterministic" selected>Repeatable IQ (RAM)</option><option value="live">Live generator</option></select></div>
+  <button id="tg_prepare">Prepare scenario in RAM</button>
+  <button id="tg_cancel_prepare" hidden>Cancel preparation</button>
+  <button id="tg_start" class="btn-primary" disabled>Transmit scenario</button>
  </div>
+ <p id="tg_scenario" class="note">Prepare once, repeat the same IQ and frame intervals. No scenario files are written.</p>
  <p id="tg_refusal" class="readiness"></p>
  <div id="tg_limits" class="limits"></div>
  <div id="tg_error" class="error" role="alert" style="margin:10px 0 0"></div>
@@ -327,7 +331,7 @@ pre{font:11px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--s
 <section class="card">
  <div class="card-head"><h2>Export</h2></div>
  <div class="export"><button data-export="transmitted.pcap">Transmitted PCAP</button><button data-export="generated.pcap">Generated PCAP</button><button data-export="stations.csv">Stations CSV</button><button data-export="frames.csv">Frames CSV</button><button data-export="timeseries.csv">Time series CSV</button><button data-export="summary.json">Summary JSON</button></div>
- <p class="note">Radiotap PCAPs (FCS included, 10 MHz half rate) open in Wireshark. “Transmitted” uses the host send time of each confirmed burst; “Generated” uses the generation time, including dropped frames. Export the PCAP after stopping the generator.</p>
+ <p class="note">Radiotap PCAPs (FCS included, 10 MHz half rate) open in Wireshark. “Transmitted” uses host send time in live mode, or content-relative planned time after final burst confirmation in repeatable mode (actual hardware start is in Summary JSON); “Generated” uses the generation time, including dropped frames. Export the PCAP after stopping the generator.</p>
 </section>
 
 <details class="card">
@@ -337,7 +341,7 @@ pre{font:11px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--s
   <li>Bursts leave one at a time: there are no simultaneous transmissions or real collisions between virtual stations.</li>
   <li>No 802.11 channel access (CCA, AIFS, backoff): the radio does not listen before transmitting and does not react to other devices. AC priority only orders waiting frames.</li>
   <li>No propagation, real position or hidden terminals: geometry exists only inside the CAM content.</li>
-  <li>Timing is decided by the host (USB, scheduler, BURST_ACK wait): the generation-to-send delay is reported per frame; the maximum burst rate depends on the system.</li>
+  <li>Live mode uses host timing. Repeatable IQ mode uses one continuous timed UHD burst; underflow or timing errors invalidate the run. Absolute RF phase is not repeatable.</li>
   <li>Measured occupancy = uncalibrated energy detection on received IQ: it includes any signal and depends on gain and threshold.</li>
  </ul>
 </details>
@@ -718,7 +722,7 @@ function tgGroupRow(g){
   `<td><select data-f="ac" aria-label="Access category">${tgOptions(TG_ACS.map(a=>[a,a]),g.ac)}</select></td><td class="sep"><select data-f="station_type" aria-label="Station type">${tgOptions(TG_TYPES,g.station_type)}</select></td>`+
   `${num('speed_mps',0,70,'any')}${num('btp_port',0,65535,1)}<td class="sep"><input data-f="trace_source" class="mac" type="text" value="${tgEscape(g.trace_source)}" aria-label="Trace source MAC or all"></td>`+
   `<td><input data-f="mac" class="mac" type="text" placeholder="automatic" value="${tgEscape(g.mac)}" aria-label="Fixed MAC (single-station groups)"></td><td><button class="remove" aria-label="Remove group" title="Remove group">✕</button></td>`;
- tr.querySelector('button').onclick=()=>{if($('tg_groups').rows.length>1){tr.remove();tgTotal();}};
+ tr.querySelector('button').onclick=()=>{if($('tg_groups').rows.length>1){TG.dirty=true;tr.remove();tgTotal();tgRender();}};
  tr.querySelectorAll('input,select').forEach(el=>el.addEventListener('input',()=>{if(el.dataset.f==='message'||el.dataset.f==='model')tgSyncRow(tr,el.dataset.f);tgTotal();}));
  tgSyncRow(tr);
  return tr;
@@ -752,15 +756,28 @@ function tgConfig(){
   trace_speed:n('tg_trace_speed','replay speed'),trace_loop:$('tg_trace_loop').checked,groups:tgReadGroups()};
 }
 function tgShowError(message){TG.uiError=message;$('tg_error').textContent=message||TG.state?.error||'';}
-$('tg_add_group').onclick=()=>{$('tg_groups').append(tgGroupRow({...TG_DEFAULT_GROUP,name:`group${$('tg_groups').rows.length+1}`}));tgTotal();};
+$('tg_add_group').onclick=()=>{TG.dirty=true;$('tg_groups').append(tgGroupRow({...TG_DEFAULT_GROUP,name:`group${$('tg_groups').rows.length+1}`}));tgTotal();};
 $('tg_wl_kind').onchange=tgWorkloadRows;
 $('tg_trace_file').onchange=()=>{const f=$('tg_trace_file').files[0];$('tg_trace_name').textContent=f?f.name:'No file selected';};
 $('tg_ack').onchange=()=>tgRender();
+TG.dirty=true;
+$('tg_mode').onchange=()=>tgRender();
+const tgPanel=$('tg_duration').closest('section').parentElement;
+tgPanel.addEventListener('input',event=>{
+ if(event.target.id==='tg_ack'||event.target.id==='tg_mode'||event.target.id.startsWith('tg_wf_'))return;
+ TG.revision=(TG.revision||0)+1;TG.dirty=true;tgRender();
+});
+$('tg_prepare').onclick=async()=>{
+ const revision=TG.revision||0,duration=Number($('tg_duration').value);
+ try{await action('traffic_configure',tgConfig());await action('traffic_prepare',{duration_s:duration});TG.dirty=(TG.revision||0)!==revision;tgShowError('');tgPoll();}catch(e){tgShowError(e.message);}
+};
+$('tg_cancel_prepare').onclick=async()=>{try{await action('traffic_cancel_prepare');tgPoll();}catch(e){tgShowError(e.message);}};
 $('tg_start').onclick=async()=>{
  if(!$('tg_ack').checked)return;
  const seconds=Number($('tg_duration').value);
  if(!confirm(`Start RF transmission from the B200 for ${seconds} s?\nOnly on an isolated, attenuated bench.`))return;
- try{await action('traffic_configure',tgConfig());await action('traffic_start',{acknowledge:TG.state.limits.acknowledge,duration_s:seconds});tgShowError('');tgPoll();}catch(e){tgShowError(e.message);}
+ try{const mode=$('tg_mode').value;if(mode==='live')await action('traffic_configure',tgConfig());
+ await action('traffic_start',{acknowledge:TG.state.limits.acknowledge,duration_s:seconds,mode});tgShowError('');tgPoll();}catch(e){tgShowError(e.message);}
 };
 $('tg_stop').onclick=async()=>{try{await action('traffic_stop');}catch(e){tgShowError(e.message);}};
 $('tg_trace_upload').onclick=async()=>{
@@ -769,7 +786,7 @@ $('tg_trace_upload').onclick=async()=>{
   const body=await r.json();if(!r.ok)throw Error(body.error||r.statusText);tgShowError('');tgPoll();}catch(e){tgShowError(`Trace: ${e.message}`);}
 };
 $('tg_trace_groups').onclick=()=>{
- const trace=TG.state?.trace;if(!trace)return;
+ TG.dirty=true;const trace=TG.state?.trace;if(!trace)return;
  const sources=Object.keys(trace.sources).filter(mac=>!(parseInt(mac.slice(0,2),16)&1)).slice(0,32);
  $('tg_groups').replaceChildren(...sources.map((mac,i)=>tgGroupRow({...TG_DEFAULT_GROUP,name:`trace${i+1}`,message:'pcap',model:'trace',trace_source:mac,mac,speed_mps:0})));
  tgTotal();tgShowError(Object.keys(trace.sources).length>sources.length?'Created at most 32 stations from the most frequent sources (multicast sources are excluded).':'');
@@ -783,19 +800,26 @@ document.querySelectorAll('[data-export]').forEach(button=>button.onclick=async(
 function tgFmt(v,d=1){return v===null||v===undefined?'—':Number(v).toLocaleString(LOCALE,{maximumFractionDigits:d,minimumFractionDigits:d});}
 function tgPct(v){return v===null||v===undefined?'—':`${(100*v).toFixed(1)} %`;}
 function tgInt(v){return (v||0).toLocaleString(LOCALE);}
-const TG_STATE_LABEL={idle:'Idle',running:'Transmitting',completed:'Completed',stopped:'Stopped',error:'Interrupted'};
+const TG_STATE_LABEL={preparing:'Preparing in RAM',ready:'Scenario ready',arming:'Arming',scheduled:'Scheduled',idle:'Idle',running:'Transmitting',completed:'Completed',stopped:'Stopped',error:'Interrupted'};
 function tgRender(){
  const s=TG.state;if(!s)return;
  const lim=s.limits,sum=s.summary,running=s.running;
- const elapsed=sum?sum.elapsed_s:0;
+ const deterministic=$('tg_mode').value==='deterministic',preparing=s.state==='preparing';
+ const elapsed=s.mode==='deterministic'?(s.progress||0)*s.duration_s:sum?sum.elapsed_s:0;
+ $('tg_prepare').hidden=!deterministic;$('tg_prepare').disabled=running;
+ $('tg_cancel_prepare').hidden=!preparing;
+ $('tg_start').textContent=deterministic?'Transmit scenario':'Start generator';
+ const sc=s.scenario;
+ if(sc && Math.ceil(sc.duration_s*1e7)!==Math.ceil(Number($('tg_duration').value)*1e7))TG.dirty=true;
+ $('tg_scenario').textContent=sc?`Scenario ${sc.id} · ${tgInt(sc.planned_frames)} planned frames · ${tgInt(sc.dropped)} dropped · ${tgFmt(sc.ram_bytes/1048576,1)} MiB reserved · ${tgPct(sc.tx_airtime_ratio)} TX airtime${TG.dirty?' · settings changed: prepare again':''}${s.run_valid===false?' · LAST RUN INVALID':s.run_valid===true?' · final BURST_ACK confirmed':''}`:'Prepare once in RAM, repeat the same IQ and frame intervals. No scenario files are written.';
  $('tg_banner').className='tg-banner '+(running?'hw':s.state==='error'?'err':s.state==='completed'?'done':'idle');
- $('tg_banner_text').textContent=running?`TRANSMITTING from the B200 · ${tgFmt(elapsed,1)} / ${tgFmt(s.duration_s,1)} s`:
+ $('tg_banner_text').textContent=preparing?'Preparing scenario in RAM · no transmission':running?`${s.state==='scheduled'?'Scheduled':s.state==='arming'?'Arming':'TRANSMITTING'} from the B200 · ${tgFmt(elapsed,1)} / ${tgFmt(s.duration_s,1)} s`:
   'Generator idle · no transmission'+(sum?` · last session ${(TG_STATE_LABEL[s.state]||s.state).toLowerCase()}: ${tgInt(sum.transmitted)} bursts transmitted`:'');
  for(const id of ['tg_trace_upload','tg_add_group'])$(id).disabled=running;
- $('tg_stop').hidden=!running;$('tg_stop').disabled=!running;$('tg_trace_groups').disabled=running||!s.trace;
- $('tg_start').disabled=running||!!lim.refusal||!$('tg_ack').checked;
+ $('tg_stop').hidden=!running||preparing;$('tg_stop').disabled=!running;$('tg_trace_groups').disabled=running||!s.trace;
+ $('tg_start').disabled=running||!!lim.refusal||!$('tg_ack').checked||(deterministic&&(!sc||TG.dirty));
  $('tg_duration').max=lim.max_duration_s;
- $('tg_refusal').textContent=running?'Transmission in progress.':lim.refusal?`Unavailable: ${lim.refusal}`:$('tg_ack').checked?'Ready to transmit.':'Tick the confirmation above to enable Start.';
+ $('tg_refusal').textContent=preparing?'Preparing IQ; no RF transmission.':running?'Scenario active. Stop may leave already queued samples to transmit.':lim.refusal?`Unavailable: ${lim.refusal}`:$('tg_ack').checked?'Ready to transmit.':'Tick the confirmation above to enable Start.';
  $('tg_refusal').className='readiness'+(lim.refusal&&!running?' tg-warn':'');
  $('tg_limits').innerHTML=`<span class="pill">Max duration ${tgFmt(lim.max_duration_s,0)} s</span><span class="pill">TX gain ≤ ${lim.max_tx_gain}</span><span class="pill">Max ${tgInt(lim.max_frames)} bursts</span>`;
  $('tg_progress').value=s.progress||0;
@@ -805,14 +829,14 @@ function tgRender(){
  $('tg_c_gen').textContent=tgInt(sum?.generated);
  $('tg_c_gen_d').textContent=sum?`${tgFmt(sum.generation_rate_hz_1s,1)} frames/s in the last second · mean ${tgFmt(sum.generation_rate_hz,1)} frames/s · ${sum.stations} stations`:'Frames produced by the virtual stations.';
  $('tg_c_tx').textContent=tgInt(sum?.transmitted);
- $('tg_c_tx_d').textContent=sum?`${tgFmt(sum.transmission_rate_hz_1s,1)} bursts/s in the last second · generation-to-send delay mean ${tgFmt(sum.mean_delay_ms,2)} ms, max ${tgFmt(sum.max_delay_ms,2)} ms · queued ${sum.queued}`:'Bursts confirmed by the radio.';
+ $('tg_c_tx_d').textContent=sum?`${s.mode==='deterministic'?`${tgInt(sum.pending_confirmation)} frames awaiting final ACK · `:''}${tgFmt(sum.transmission_rate_hz_1s,1)} frames/s in the last second · generation-to-send delay mean ${tgFmt(sum.mean_delay_ms,2)} ms, max ${tgFmt(sum.max_delay_ms,2)} ms · queued ${sum.queued}`:'Frames confirmed by the radio; repeatable mode confirms all frames only at the final burst ACK.';
  $('tg_c_drop').textContent=tgInt(sum?.dropped);
  $('tg_c_drop_d').textContent=sum?`Queue full ${sum.dropped_queue} · waited > ${s.config.max_wait_ms} ms ${sum.expired} · refused ${sum.refused} · not sent at end ${sum.not_sent}`:'Queue full, waited too long, refused, not sent.';
  $('tg_c_occ').textContent=sum?tgPct(sum.tx_airtime_ratio_1s):'—';
  const meas=s.measured;
  const measText=meas?`${meas.source==='demo'?'demo loopback (not RF)':'measured RF (B200 RX)'} ${tgPct(meas.occupancy_1s)} in the last second${meas.age_s>1?` · no IQ for ${tgFmt(meas.age_s,1)} s`:''}`:'measured RF: n/a (no IQ received)';
  $('tg_c_occ_d').textContent=`Transmitted airtime in the last second; mean ${sum?tgPct(sum.tx_airtime_ratio):'—'} · offered load ${sum?tgPct(sum.offered_load):'—'} · ${measText}`;
- $('tg_metrics').textContent=sum?`Frame log: ${sum.log_frames}${sum.log_truncated?' (truncated; counters stay complete)':''} · waiting-frame order: ${s.ac_order.join(' > ')}`:'';
+ $('tg_metrics').textContent=sum?`${s.mode==='deterministic'?'Precomputed session totals; TX confirmation follows final ACK · ':''}Frame log: ${sum.log_frames}${sum.log_truncated?' (truncated; counters stay complete)':''} · waiting-frame order: ${s.ac_order.join(' > ')}`:'';
  tgTotal();tgCharts();tgStations();
 }
 function tgCharts(){

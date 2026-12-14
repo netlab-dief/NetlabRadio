@@ -21,6 +21,75 @@ Files: `its_traffic.py` (stations, frames, queue, controller), the
 the generator TX thread and limits in `ieee80211p_native.py`, tests in
 `tests/test_traffic.py`.
 
+## Repeatable IQ mode (RAM only)
+
+The GUI defaults to **Repeatable IQ (RAM)**. Configure the existing station
+groups, seed, workload and duration, then click **Prepare scenario in RAM**.
+Preparation needs no radio and can be cancelled. It freezes the CAM content
+(including ITS timestamps), scrambler seeds, encoded IQ and sample schedule.
+**Transmit scenario** reuses that same prepared object on every run. Do not
+prepare again between repetitions: a new preparation freezes a new content epoch.
+Closing the application loses the scenario; there is no scenario save/load,
+IQ file, temporary file or memory-mapped disk storage.
+
+The planner uses integer indices at 10 MS/s (100 ns per sample), rounding
+arrival times and session duration upward to sample boundaries. It simulates
+the existing priority queue and its queue-full/expiry rules against a virtual
+transmitter clock. Every frame reserves 100 leading zero samples, its PPDU,
+and 1,000 trailing zero samples, matching the padding of the live TX path.
+Frames that cannot finish within the duration are not sent. These padding
+intervals are not EDCA, AIFS or backoff. Overload produces deterministic queues
+and drops; exceeding the maximum transmitted frame count rejects preparation.
+
+IQ is precoded once and retained as read-only complex64 frame buffers. Silence
+is represented by indices and rendered into 65,536-sample blocks on demand.
+A bounded 16-block queue feeds UHD; no encoder runs during TX. A conservative
+512 MiB reservation covers the frame buffers, template/run records and streaming
+buffers. Preparation fails explicitly if that reservation or the frame-log
+limit would be exceeded; reduce duration or load. This is a scenario allocation
+budget, not a limit on the complete Python process or UHD's internal buffers.
+
+The radio reads its own clock and schedules one continuous burst 500 ms ahead.
+Only the first block has a timestamp and SOB; only the last has EOB. There is
+one final `BURST_ACK`, rather than one per CAM. Underflow, time/sequence error,
+short send or missing final ACK invalidates the run: **no individual frame is
+credited as RF-confirmed on a partial run**, even though some samples may have
+left the radio. Stop terminates feeding and closes the burst; already queued
+samples can still transmit. If cleanup cannot confirm closure, TX is latched
+unavailable until the radio is stopped and reopened.
+
+During a deterministic run the TX path is reserved: incoming UDP payloads are
+discarded explicitly, and radio reconfiguration is refused. Preparation shows
+its SHA-256 identifier, reserved RAM, planned frames/drops and planned airtime.
+The session counters are precomputed totals; pending frames become confirmed
+only after the final ACK. Radio timing and analog reproducibility require a
+B200 RF validation; identical digital samples do not imply identical absolute
+RF phase, power or channel conditions. There is no external PPS synchronization.
+
+The existing **Live generator** mode and API default remain available.
+For API clients, use `/api/action`:
+
+- `traffic_configure` with the existing traffic settings invalidates a prepared
+  scenario, as does uploading a new trace.
+- `traffic_prepare`, settings `{ "duration_s": 10 }`, prepares asynchronously
+  using the modem's configured amplitude. `traffic_cancel_prepare` cancels it.
+- `traffic_start`, settings `{ "mode": "deterministic", "duration_s": 10,
+  "acknowledge": "ISOLATED-ATTENUATED-LAB" }`, transmits the prepared scenario.
+  The existing radio-readiness, sample-rate, gain and isolation checks still apply.
+- `traffic_stop` interrupts transmission. `GET /api/traffic` reports the scenario,
+  preparation/session state, final validity, actual scheduled hardware start
+  (`scheduled_unix`, at the leading sample) and the radio settings of the run.
+
+Changing duration, configuration or amplitude requires a new preparation.
+`summary.json` also includes the sample-index schedule (`preamble_sample` and
+PPDU sample length by frame UID). CAM timestamps stay frozen. In deterministic
+mode, transmitted PCAP/CSV times remain in the frozen content epoch plus the
+planned preamble offset; map that offset onto `scheduled_unix` for the actual
+scheduled RF time. These are planned times, not separately measured per-frame
+timestamps. Summary JSON and CSV are generated in memory; exports occur only
+when requested. The existing modem RX PCAP capture is independent of scenario
+storage.
+
 ## Counters
 
 | Counter | Meaning |
@@ -30,7 +99,8 @@ the generator TX thread and limits in `ieee80211p_native.py`, tests in
 | **Dropped** | Split into: *queue full* (the station already had `queue_limit` frames waiting), *expired* (waited longer than the maximum wait), *refused* (a safeguard stopped the burst at the last check), *not sent* (still queued when the session ended) |
 | **Measured RF occupancy** | Fraction of 8 µs windows of *received* IQ samples above an energy threshold, when the radio RX path delivers samples (`trx` mode) |
 
-Generated = transmitted + dropped + still queued, per station and in total.
+In live mode, generated = transmitted + dropped + still queued. During a
+deterministic run, also include the frames pending final burst confirmation.
 The mode also shows the **transmitted airtime ratio** (PPDU durations of the
 transmitted bursts divided by elapsed time) and the **generated load** (the
 same for every generated frame; it may exceed 100 %). For each transmitted
@@ -115,7 +185,7 @@ types, multi-hop GeoNetworking, location tables or beaconing.
 - **`poisson`** — exponential inter-arrival times (randomised traffic).
 - **`trace`** — replays the timestamps of the uploaded capture (see below).
 
-## Transmission order
+## Transmission order (live mode)
 
 A frame is handed to the radio at the instant it is generated. The radio
 sends one burst at a time, so while it is busy new frames wait. Among waiting
@@ -297,10 +367,9 @@ be considered when interpreting results:
 - **Propagation.** None: no path loss, shadowing, fading, Doppler or delay;
   geometry exists only in the CAM content.
 - **Hidden and exposed terminals.** Not representable with one transmitter.
-- **Timing.** Host-driven (no timed UHD bursts): generation follows the host
-  clock and each burst waits for `BURST_ACK`, so delays of a few milliseconds
-  are normal; they are recorded for every frame. The maximum sustained burst
-  rate depends on frame length, USB and host load.
+- **Timing.** Live mode is host-driven and waits for each burst ACK.
+  Repeatable IQ mode uses one continuous timed burst; host/USB starvation
+  invalidates a run. Sustained streaming and RF timing need hardware validation.
 - **Measurement.** Measured occupancy is uncalibrated energy detection on
   whatever the RX path delivers (including other signals and the B200's own
   leakage); it depends on gain and on the noise-floor estimate (minimum of

@@ -484,6 +484,17 @@ class HTTPTrafficTests(unittest.TestCase):
             self.post('/api/action', {'action': 'traffic_configure', 'settings': {'duration_s': 5}})
         self.assertEqual(ctx.exception.code, 400)
 
+    def test_prepare_ram_scenario_offline_and_invalidate(self):
+        self.post('/api/action', {'action': 'traffic_prepare', 'settings': {'duration_s': .1}})
+        self.control.traffic.thread.join(3)
+        state = json.loads(self.get('/api/traffic')[0])
+        self.assertEqual(state['state'], 'ready')
+        self.assertEqual(len(state['scenario']['id']), 64)
+        self.assertFalse(state['limits']['active'])
+        self.post('/api/action', {'action': 'traffic_cancel_prepare'})
+        self.post('/api/action', {'action': 'traffic_configure', 'settings': {}})
+        self.assertIsNone(json.loads(self.get('/api/traffic')[0])['scenario'])
+
     def test_start_without_radio_and_cross_origin_requests_are_refused(self):
         for body, token, code in [({'action': 'traffic_start', 'settings': {
                                        'acknowledge': t.HW_ACK, 'duration_s': 1}}, None, 400),
