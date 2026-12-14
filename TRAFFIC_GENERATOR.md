@@ -17,7 +17,7 @@ media-dependent octets reserved for DCC are always zero. CAM generation uses
 `T_GenCamDcc = T_GenCamMin = 100 ms` permanently.
 
 Files: `its_traffic.py` (stations, frames, queue, controller), the
-**IEEE 802.11p Traffic Generator** tab in `gui.html`, endpoints in `gui.py`,
+**Traffic Generator** mode in `gui.html`, endpoints in `gui.py`,
 the generator TX thread and limits in `ieee80211p_native.py`, tests in
 `tests/test_traffic.py`.
 
@@ -31,7 +31,7 @@ the generator TX thread and limits in `ieee80211p_native.py`, tests in
 | **Measured RF occupancy** | Fraction of 8 µs windows of *received* IQ samples above an energy threshold, when the radio RX path delivers samples (`trx` mode) |
 
 Generated = transmitted + dropped + still queued, per station and in total.
-The tab also shows the **transmitted airtime ratio** (PPDU durations of the
+The mode also shows the **transmitted airtime ratio** (PPDU durations of the
 transmitted bursts divided by elapsed time) and the **generated load** (the
 same for every generated frame; it may exceed 100 %). For each transmitted
 frame the delay from generation to submission to UHD is recorded. In
@@ -155,7 +155,7 @@ index order).
 
 ## PCAP-based replay
 
-Upload a capture in the tab.
+Upload a capture in the PCAP replay section.
 Accepted: PCAP (µs or ns) and pcapng, link types Radiotap (127), IEEE 802.11
 (105) and Ethernet carrying GeoNetworking (EtherType 0x8947, optionally VLAN
 tagged). Only unprotected data frames with a payload are replayed; others are
@@ -175,39 +175,48 @@ are rebuilt for the virtual station.
 Replay test: frames re-exported, re-imported and replayed keep identical
 MSDUs and relative timing (microsecond resolution).
 
-## GUI tab
+## GUI mode
 
-Open the **IEEE 802.11p Traffic Generator** tab (or the URL with `#traffic`).
+Select **Traffic Generator** in the header mode switch (or open the URL with
+`#traffic`). The SDR Modem and Traffic Generator modes are separate
+workspaces; only the radio status and **Start radio / Stop radio** buttons in
+the header are shared.
 
-- **Banner** — grey `GENERATORE FERMO · nessuna trasmissione` when idle (with
-  the result of the last session); red `TRASMISSIONE IN CORSO dal B200` with
-  elapsed and total time while transmitting.
-- **Stazioni virtuali** — MAC prefix, Station ID base, seed, queue limit,
-  `T_CheckCamGen`, and the group table.
-- **Profilo di carico** — workload type, target and parameters.
-- **Replay PCAP** — upload, summary, *Crea stazioni dal trace*, speed, loop.
-- **Trasmissione** — confirmation checkbox, duration, maximum wait in queue,
-  *Avvia generatore* (asks for a browser confirmation) and *Ferma*, progress
-  and the limits. When the generator cannot start, the reason is shown next to
-  the button (for example the radio not running, `rx` mode or `tx_gain` above
-  the limit).
-- **Statistiche** — generated, transmitted (with mean and maximum delay),
-  dropped (by cause), and channel occupancy (transmitted airtime, generated
+- **Session banner** (sticky) — grey `Generator idle · no transmission` when
+  idle (with the result of the last session); red `TRANSMITTING from the B200`
+  with elapsed/total time, a progress bar and a **Stop transmission** button
+  while transmitting.
+- **1 · Virtual stations** — MAC prefix, Station ID base, seed, queue limit,
+  `T_CheckCamGen`, and the group table (columns grouped into Identity, Traffic,
+  PHY/MAC, ITS station and Trace replay). Choosing a message or model keeps the
+  other consistent (`etsi_cam` ↔ CAM, `trace` ↔ PCAP) and greys out fields the
+  group does not use.
+- **2 · Workload profile** — shape (static, steps, ramp), target and parameters.
+- **3 · PCAP replay** — file upload, summary, *Create stations from trace*,
+  replay speed, loop.
+- **4 · Transmit** — safety notice, confirmation checkbox, duration, maximum
+  queue wait, *Start generator* (asks for a browser confirmation), readiness
+  message and limits. When the generator cannot start, the reason is shown
+  below the button (for example the radio not running, `rx` mode or `tx_gain`
+  above the limit).
+- **Session results** — generated, transmitted (with mean and maximum delay),
+  dropped (by cause), and channel occupancy (transmitted airtime, offered
   load, measured RF occupancy); plots of generation/transmission/drop rates
-  and of airtime, measured occupancy, generated load and workload level.
-- **Spettro e waterfall** — the received IQ of the B200 with the same FFT
-  and colour scale as the modem tab (dBFS/bin, not calibrated). To see the
+  and of airtime, measured occupancy, offered load and workload level.
+- **Spectrum & waterfall** — the received IQ of the B200 with the same FFT
+  and colour scale as SDR Modem mode (dBFS/bin, not calibrated). To see the
   generated traffic here you need an RF path from TX to RX with suitable
   attenuation; in `tx` mode there is no received signal.
-- **Statistiche per stazione** — generated, transmitted, dropped, queued,
+- **Per-station statistics** — generated, transmitted, dropped, queued,
   generation and transmission rates, mean PSDU size, mean and 95th-percentile
   delay from generation to transmission, transmitted airtime.
-- **Esportazione** — PCAP of transmitted bursts (host time of submission) and
+- **Export** — PCAP of transmitted bursts (host time of submission) and
   of generated frames (time of generation, including dropped ones); CSV of
   stations, frames (status, transmit time and delay) and the 100 ms time
   series; JSON summary. PCAPs use the existing Radiotap writer (FCS present,
   10 MHz half-rate channel flags) and open in Wireshark. Export a PCAP after
   stopping the generator.
+- **How it works** and **Limitations** — collapsible reference notes.
 
 The frame log keeps up to 200 000 frames per session (`log_limit`); beyond
 that, counters stay exact but exports are truncated and flagged. The
@@ -242,11 +251,11 @@ loop TX back.
 All checks run in the server; those marked * are repeated by the TX thread
 before every burst.
 
-1. Nothing is sent until the generator is started in the tab (confirmation
+1. Nothing is sent until the generator is started in Traffic Generator mode (confirmation
    checkbox, browser confirmation, start button). `--traffic-no-hw-tx`
    disables the generator entirely; it is never available in `--gui-demo`.
    `--traffic-hw-tx` is still accepted and has no effect.
-2. The radio must be running in `tx` or `trx` mode (modem tab), at exactly
+2. The radio must be running in `tx` or `trx` mode (SDR Modem mode), at exactly
    10 MS/s\*.
 3. `tx_gain` must not exceed `--traffic-max-tx-gain` (default 0.5)\*; raising
    it during a session stops the session.
@@ -263,7 +272,7 @@ before every burst.
 ```
 
 Suggested procedure: connect the B200 TX port to the device under test
-through attenuators; start the radio in the modem tab (`trx` to also watch the
+through attenuators; start the radio in SDR Modem mode (`trx` to also watch the
 spectrum, with an attenuated loop to RX); configure stations; tick the
 confirmation; start for a short duration (10 s); check that *transmitted*
 follows *generated* and that delays are low; export the transmitted PCAP.

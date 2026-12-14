@@ -30,7 +30,7 @@ import zlib
 try:
     import numpy as np
 except ImportError:
-    raise SystemExit("Serve NumPy: python3 -m pip install numpy")
+    raise SystemExit("NumPy is required: python3 -m pip install numpy")
 
 LOG = logging.getLogger("80211p")
 RATES = [  # bits/subcarrier, data bits/symbol, SIGNAL field, puncturing
@@ -224,9 +224,9 @@ def ofdm(data, first_pilot):
 
 def encode(psdu, encoding=3, seed=93, amplitude=0.15):
     if not 4 <= len(psdu) <= 4095:
-        raise ValueError("PSDU deve includere FCS e avere lunghezza 4..4095")
+        raise ValueError("PSDU must include the FCS and be 4..4095 bytes long")
     if not 1 <= seed <= 127:
-        raise ValueError("Scrambler seed deve essere 1..127")
+        raise ValueError("Scrambler seed must be 1..127")
     _, dbps, rate, _ = RATES[encoding]
     sig = np.zeros(24, dtype=np.uint8)
     sig[:4] = [(rate >> b) & 1 for b in (3, 2, 1, 0)]
@@ -247,7 +247,7 @@ def encode(psdu, encoding=3, seed=93, amplitude=0.15):
 def make_mpdu(payload, sequence=0, src=bytes.fromhex("04e548203bc8"),
               dst=b"\xff"*6, bssid=b"\xff"*6):
     if len(payload) > 1500:
-        raise ValueError("Payload UDP oltre 1500 byte")
+        raise ValueError("UDP payload larger than 1500 bytes")
     frame = struct.pack("<HH", 8, 0) + dst + src + bssid + struct.pack("<H", (sequence & 4095) << 4) + payload
     return frame + struct.pack("<I", zlib.crc32(frame))
 
@@ -332,7 +332,7 @@ class Receiver:
         pair[350:] = 0
         pos = int(np.argmax(pair))
         if pair[pos] < 0.42:
-            raise BadFrame("LTF non trovato")
+            raise BadFrame("LTF not found")
         residual = np.angle(np.vdot(search[pos:pos+64], search[pos+64:pos+128])) / 64
         return pos, coarse + residual
 
@@ -347,7 +347,7 @@ class Receiver:
         h = np.ones(64, dtype=complex)
         h[ACTIVE] = (l1[ACTIVE] + l2[ACTIVE]) / (2 * LONG_F[ACTIVE])
         if np.min(abs(h[PILOT])) < 1e-9:
-            raise BadFrame("Piloti in fading")
+            raise BadFrame("Pilots in fading")
         weights = abs(h[DATA])**2
         weights /= max(float(weights.mean()), 1e-20)
         noise = np.mean(abs(l1[ACTIVE]-l2[ACTIVE])**2) / 2
@@ -414,7 +414,7 @@ class Receiver:
             except BadFrame as exc:
                 self.bad += 1
                 reason = str(exc)
-                key = 'ltf' if reason.startswith('LTF') else 'signal' if reason.startswith('SIGNAL') else 'pilots' if reason.startswith('Piloti') else 'service'
+                key = 'ltf' if reason.startswith('LTF') else 'signal' if reason.startswith('SIGNAL') else 'pilots' if reason.startswith('Pilots') else 'service'
                 self.errors[key] += 1
                 self.discard(32)
                 continue
@@ -437,7 +437,7 @@ class ChannelEqualizer:
     """
     def __init__(self, channel, algorithm=0, l1=None, l2=None):
         if algorithm not in range(4):
-            raise ValueError("Equalizzatore deve essere 0..3")
+            raise ValueError("Equalizer must be 0..3")
         self.h = channel.copy()
         self.algorithm = algorithm
         if algorithm == 2 and l1 is not None:
@@ -647,7 +647,7 @@ class Radio:
                 actual = D()
                 self.api.call("usrp_get_"+direction+"_rate",self.usrp,0,C.byref(actual))
                 if abs(actual.value-args.sample_rate)>1:
-                    raise RuntimeError(f"Sample rate {direction} effettivo {actual.value}, richiesto {args.sample_rate}")
+                    raise RuntimeError(f"Sample rate {direction} actual {actual.value}, requested {args.sample_rate}")
                 self.set_bandwidth(direction,args)
                 self.api.call("usrp_set_normalized_"+direction+"_gain",self.usrp,getattr(args,direction+"_gain"),0)
                 self.api.call("usrp_set_"+direction+"_antenna",self.usrp,getattr(args,direction+"_antenna").encode(),0)
@@ -718,7 +718,7 @@ class Radio:
                 event = {2:"underflow (TX buffer emptied)",4:"sequence error",
                          8:"time error",16:"underflow inside packet",32:"sequence error inside burst"}.get(code.value,"unknown event")
                 raise RuntimeError(f"UHD TX async error 0x{code.value:x}: {event}; burst not confirmed")
-        raise RuntimeError("UHD TX: nessun BURST_ACK entro 1 secondo")
+        raise RuntimeError("UHD TX: no BURST_ACK within 1 second")
 
     def set_bandwidth(self,direction,args):
         requested=getattr(args,'rf_bandwidth',0)
@@ -742,7 +742,7 @@ class Radio:
                 actual = D()
                 self.api.call("usrp_get_"+direction+"_rate",self.usrp,0,C.byref(actual))
                 if abs(actual.value-args.sample_rate)>1:
-                    raise RuntimeError(f"Sample rate {direction} effettivo {actual.value}")
+                    raise RuntimeError(f"Sample rate {direction} actual {actual.value}")
             if {"sample_rate","rf_bandwidth"} & changed:
                 self.set_bandwidth(direction,args)
             if direction+"_gain" in changed:
@@ -889,7 +889,7 @@ def run(args, control=None):
                     except socket.timeout:
                         continue
                     if len(payload)>1500:
-                        LOG.warning("Scartato payload UDP %d B (>1500)",len(payload))
+                        LOG.warning("Dropped UDP payload %d B (>1500)",len(payload))
                         continue
                     with tx_lock:
                         psdu = make_mpdu(payload,seq,args.src,args.dst,args.bssid)
@@ -958,7 +958,7 @@ def run(args, control=None):
                         control.radio_info(radio)
                         control.applied(settings,reset)
             if time.monotonic()>=next_log:
-                LOG.info("Contatori %s; coda IQ %d/%d",counters,iq_queue.qsize(),args.queue_blocks)
+                LOG.info("Counters %s; IQ queue %d/%d",counters,iq_queue.qsize(),args.queue_blocks)
                 next_log = time.monotonic()+5
     finally:
         stop.set()
@@ -971,7 +971,7 @@ def run(args, control=None):
             t.join(timeout=10)
         if any(t.is_alive() for t in threads):
             # Never free C handles while a worker is still using them.
-            LOG.error("Worker ancora attivo; uscita senza liberare handle UHD")
+            LOG.error("Worker still running; exiting without releasing UHD handles")
         else:
             radio.close()
             if pcap:
@@ -979,25 +979,25 @@ def run(args, control=None):
                 if control is not None:control.capture_status(pcap.status())
             for s in sockets:
                 s.close()
-        LOG.info("Contatori finali %s",counters)
+        LOG.info("Final counters %s",counters)
         if control is not None:control.stats(counters,iq_queue.qsize())
     if not failures.empty():
-        raise RuntimeError("Worker fallito") from failures.get()
+        raise RuntimeError("Worker failed") from failures.get()
 
 
 def extract_payload(mpdu):
     if len(mpdu)<24:
-        raise ValueError("MPDU troppo corto")
+        raise ValueError("MPDU too short")
     fc = int.from_bytes(mpdu[:2],"little")
     if (fc>>2)&3 != 2 or fc & 0x4000:
-        raise ValueError("--rx-payload-only richiede frame DATA non cifrati")
+        raise ValueError("--rx-payload-only requires unencrypted DATA frames")
     hdr = 24 + (6 if fc&0x300==0x300 else 0)
     if fc & 0x80:
         hdr += 2
         if fc & 0x8000:
             hdr += 4
     if len(mpdu)<hdr:
-        raise ValueError("Header DATA incompleto")
+        raise ValueError("Incomplete DATA header")
     return mpdu[hdr:]
 
 
@@ -1048,8 +1048,6 @@ def main():
     p.add_argument("--lo-offset",type=float,default=0)
     p.add_argument("--encoding",type=int,choices=range(8),default=3)
     p.add_argument("--chan-est",type=int,choices=range(4),default=0)
-    p.add_argument("--pdu-length",type=int,default=500,help="Original control with no generator connected")
-    p.add_argument("--interval",type=int,default=1000,help="Original control with no generator connected")
     p.add_argument("--amplitude",type=float,default=0.15)
     p.add_argument("--threshold",type=float,default=0.72)
     p.add_argument("--src",type=parse_mac,default=bytes.fromhex("04e548203bc8"))

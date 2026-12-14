@@ -25,7 +25,7 @@ ENCODINGS = ['BPSK 1/2','BPSK 3/4','QPSK 1/2','QPSK 3/4',
              '16QAM 1/2','16QAM 3/4','64QAM 2/3','64QAM 3/4']
 EQUALIZERS = ['LS','LMS','Linear Comb','STA']
 CHANNELS = [(2412000000.0, '  1 | 2412.0 | 11g'), (2417000000.0, '  2 | 2417.0 | 11g'), (2422000000.0, '  3 | 2422.0 | 11g'), (2427000000.0, '  4 | 2427.0 | 11g'), (2432000000.0, '  5 | 2432.0 | 11g'), (2437000000.0, '  6 | 2437.0 | 11g'), (2442000000.0, '  7 | 2442.0 | 11g'), (2447000000.0, '  8 | 2447.0 | 11g'), (2452000000.0, '  9 | 2452.0 | 11g'), (2457000000.0, ' 10 | 2457.0 | 11g'), (2462000000.0, ' 11 | 2462.0 | 11g'), (2467000000.0, ' 12 | 2467.0 | 11g'), (2472000000.0, ' 13 | 2472.0 | 11g'), (2484000000.0, ' 14 | 2484.0 | 11g'), (5170000000.0, ' 34 | 5170.0 | 11a'), (5180000000.0, ' 36 | 5180.0 | 11a'), (5190000000.0, ' 38 | 5190.0 | 11a'), (5200000000.0, ' 40 | 5200.0 | 11a'), (5210000000.0, ' 42 | 5210.0 | 11a'), (5220000000.0, ' 44 | 5220.0 | 11a'), (5230000000.0, ' 46 | 5230.0 | 11a'), (5240000000.0, ' 48 | 5240.0 | 11a'), (5250000000.0, ' 50 | 5250.0 | 11a'), (5260000000.0, ' 52 | 5260.0 | 11a'), (5270000000.0, ' 54 | 5270.0 | 11a'), (5280000000.0, ' 56 | 5280.0 | 11a'), (5290000000.0, ' 58 | 5290.0 | 11a'), (5300000000.0, ' 60 | 5300.0 | 11a'), (5310000000.0, ' 62 | 5310.0 | 11a'), (5320000000.0, ' 64 | 5320.0 | 11a'), (5500000000.0, '100 | 5500.0 | 11a'), (5510000000.0, '102 | 5510.0 | 11a'), (5520000000.0, '104 | 5520.0 | 11a'), (5530000000.0, '106 | 5530.0 | 11a'), (5540000000.0, '108 | 5540.0 | 11a'), (5550000000.0, '110 | 5550.0 | 11a'), (5560000000.0, '112 | 5560.0 | 11a'), (5570000000.0, '114 | 5570.0 | 11a'), (5580000000.0, '116 | 5580.0 | 11a'), (5590000000.0, '118 | 5590.0 | 11a'), (5600000000.0, '120 | 5600.0 | 11a'), (5610000000.0, '122 | 5610.0 | 11a'), (5620000000.0, '124 | 5620.0 | 11a'), (5630000000.0, '126 | 5630.0 | 11a'), (5640000000.0, '128 | 5640.0 | 11a'), (5660000000.0, '132 | 5660.0 | 11a'), (5670000000.0, '134 | 5670.0 | 11a'), (5680000000.0, '136 | 5680.0 | 11a'), (5690000000.0, '138 | 5690.0 | 11a'), (5700000000.0, '140 | 5700.0 | 11a'), (5710000000.0, '142 | 5710.0 | 11a'), (5720000000.0, '144 | 5720.0 | 11a'), (5745000000.0, '149 | 5745.0 | 11a (SRD)'), (5755000000.0, '151 | 5755.0 | 11a (SRD)'), (5765000000.0, '153 | 5765.0 | 11a (SRD)'), (5775000000.0, '155 | 5775.0 | 11a (SRD)'), (5785000000.0, '157 | 5785.0 | 11a (SRD)'), (5795000000.0, '159 | 5795.0 | 11a (SRD)'), (5805000000.0, '161 | 5805.0 | 11a (SRD)'), (5825000000.0, '165 | 5825.0 | 11a (SRD)'), (5860000000.0, '172 | 5860.0 | 11p'), (5870000000.0, '174 | 5870.0 | 11p'), (5880000000.0, '176 | 5880.0 | 11p'), (5890000000.0, '178 | 5890.0 | 11p'), (5900000000.0, '180 | 5900.0 | 11p'), (5910000000.0, '182 | 5910.0 | 11p'), (5920000000.0, '184 | 5920.0 | 11p')]
-FIELDS = {'tx_gain','sample_rate','rf_bandwidth','lo_offset','rx_gain','freq','encoding','chan_est','pdu_length','interval','rx_antenna','tx_antenna','save_bad_fcs'}
+FIELDS = {'tx_gain','sample_rate','rf_bandwidth','lo_offset','rx_gain','freq','encoding','chan_est','rx_antenna','tx_antenna','save_bad_fcs'}
 
 
 class SignalMonitor:
@@ -167,34 +167,34 @@ class SignalMonitor:
 
 def validated(settings):
     if not isinstance(settings,dict) or set(settings)-FIELDS:
-        raise ValueError('Controlli sconosciuti')
+        raise ValueError('Unknown controls')
     result = {}
     choices = {'lo_offset':(0,6e6,11e6),'encoding':tuple(range(8)),
                'chan_est':tuple(range(4))}
-    ranges = {'tx_gain':(0,1),'rx_gain':(0,1),'pdu_length':(0,1500),'interval':(100,10000),
+    ranges = {'tx_gain':(0,1),'rx_gain':(0,1),
               'freq':(70e6,6e9),'sample_rate':(62500,61.44e6)}
     for name,value in settings.items():
         if name in ('rx_antenna','tx_antenna'):
             if value not in (('RX2','TX/RX') if name=='rx_antenna' else ('TX/RX',)):
-                raise ValueError('Porta antenna non supportata per '+name)
+                raise ValueError('Unsupported antenna port for '+name)
             result[name]=value
             continue
         if name=='save_bad_fcs':
-            if not isinstance(value,bool):raise ValueError('save_bad_fcs deve essere booleano')
+            if not isinstance(value,bool):raise ValueError('save_bad_fcs must be a boolean')
             result[name]=value
             continue
         if isinstance(value,bool) or not isinstance(value,(int,float)):
-            raise ValueError(f'Valore non numerico per {name}')
-        if not math.isfinite(value):raise ValueError(f'{name}: valore non finito')
+            raise ValueError(f'Non-numeric value for {name}')
+        if not math.isfinite(value):raise ValueError(f'{name}: value is not finite')
         if name=='rf_bandwidth' and value!=0 and not 200e3<=value<=56e6:
-            raise ValueError('Banda RF: 0 (auto), oppure 0.2..56 MHz')
+            raise ValueError('RF bandwidth: 0 (auto) or 0.2..56 MHz')
         if name in choices and value not in choices[name]:
-            raise ValueError(f'Valore non ammesso per {name}')
+            raise ValueError(f'Value not allowed for {name}')
         if name in ranges and not ranges[name][0]<=value<=ranges[name][1]:
-            raise ValueError(f'{name} fuori intervallo')
-        if name in ('encoding','chan_est','pdu_length','interval'):
+            raise ValueError(f'{name} out of range')
+        if name in ('encoding','chan_est'):
             if int(value)!=value:
-                raise ValueError(f'{name} deve essere intero')
+                raise ValueError(f'{name} must be an integer')
             value=int(value)
         result[name]=value
     return result
@@ -217,7 +217,7 @@ class Control(logging.Handler):
         self.logs=collections.deque(maxlen=35)
         self.running=False
         self.is_ready=False
-        self.status='Fermo'
+        self.status='Stopped'
         self.error=''
         self.counters={k:0 for k in ('rx','tx','overflow','dropped','crc_or_sync')}
         self.queue_depth=0
@@ -289,7 +289,7 @@ class Control(logging.Handler):
     def ready(self):
         with self.lock:
             self.is_ready=True
-            self.status='SIMULAZIONE — nessuna radio' if self.demo else 'Radio attiva'
+            self.status='SIMULATION — no radio' if self.demo else 'Radio running'
 
     def applied(self,settings,reset=False):
         with self.lock:
@@ -320,7 +320,7 @@ class Control(logging.Handler):
             self.error=''
             self.hardware={}
             self.pcap_status=None
-            self.status='Avvio simulazione…' if self.demo else 'Apertura B200…'
+            self.status='Starting simulation…' if self.demo else 'Opening B200…'
             self.running=True
             self.is_ready=False
             self.points=self.modem.np.empty(0,complex)
@@ -344,13 +344,13 @@ class Control(logging.Handler):
         except Exception as exc:
             with self.lock:
                 self.error=str(exc.__cause__ or exc)
-                self.status='Errore — radio ferma'
+                self.status='Error — radio stopped'
             logging.getLogger('80211p').exception('Modem arrestato')
         finally:
             with self.lock:
                 self.running=False
                 self.is_ready=False
-                if not self.error:self.status='Fermo'
+                if not self.error:self.status='Stopped'
             self.traffic.radio_stopped()
 
     def _demo(self,args):
@@ -387,7 +387,7 @@ class Control(logging.Handler):
     def stop(self):
         self.stop_event.set()
         with self.lock:
-            if self.running:self.status='Arresto…'
+            if self.running:self.status='Stopping…'
 
     def close(self):
         self.traffic.close()
@@ -432,14 +432,14 @@ def make_server(control,port=0):
             return self.headers.get('Host')==f'127.0.0.1:{self.server.server_port}'
 
         def do_GET(self):
-            if not self.authorized_host():return self.reply(403,{'error':'Host non ammesso'})
+            if not self.authorized_host():return self.reply(403,{'error':'Host not allowed'})
             if self.path=='/':return self.reply(200,html,'text/html; charset=utf-8')
             if self.path=='/api/state':return self.reply(200,control.snapshot())
             path,query=urlsplit(self.path).path,parse_qs(urlsplit(self.path).query)
             if path=='/api/waterfall':
                 try:
                     after=int(query.get('after',['0'])[0])
-                    if not 0<=after<2**63:raise ValueError('Cursore non valido')
+                    if not 0<=after<2**63:raise ValueError('Invalid cursor')
                     return self.reply(200,control.waterfall(after))
                 except ValueError as exc:return self.reply(400,{'error':str(exc)})
             if path.startswith('/api/traffic'):
@@ -447,28 +447,28 @@ def make_server(control,port=0):
                     if path=='/api/traffic':return self.reply(200,control.traffic.snapshot())
                     if path=='/api/traffic/waterfall':
                         after=int(query.get('after',['0'])[0])
-                        if not 0<=after<2**63:raise ValueError('Cursore non valido')
+                        if not 0<=after<2**63:raise ValueError('Invalid cursor')
                         return self.reply(200,control.traffic.waterfall(after))
                     if path=='/api/traffic/export':
                         kind=query.get('kind',[''])[0]
                         body,content_type=control.traffic.export(kind)
                         return self.reply(200,body,content_type,'its_traffic_'+kind.replace('.pcap','_frames.pcap'))
                 except ValueError as exc:return self.reply(400,{'error':str(exc)})
-            self.reply(404,{'error':'Non trovato'})
+            self.reply(404,{'error':'Not found'})
 
         def do_POST(self):
             expected=f'http://127.0.0.1:{self.server.server_port}'
             if (not self.authorized_host() or self.headers.get('X-Control-Token')!=token or
                 self.headers.get('Origin',expected)!=expected):
-                return self.reply(403,{'error':'Richiesta non autorizzata'})
+                return self.reply(403,{'error':'Unauthorized request'})
             if self.path=='/api/traffic/trace':
                 try:
                     length=int(self.headers.get('Content-Length','0'))
-                    if not 0<length<=64*1024*1024:raise ValueError('File PCAP vuoto o oltre 64 MB')
+                    if not 0<length<=64*1024*1024:raise ValueError('PCAP file empty or larger than 64 MB')
                     name=Path(self.headers.get('X-Trace-Name','trace.pcap')).name[:120] or 'trace.pcap'
                     return self.reply(200,{'ok':True,'trace':control.traffic.load_trace(self.rfile.read(length),name)})
                 except (ValueError,TypeError) as exc:return self.reply(400,{'error':str(exc)})
-            if self.path!='/api/action':return self.reply(404,{'error':'Non trovato'})
+            if self.path!='/api/action':return self.reply(404,{'error':'Not found'})
             try:
                 length=int(self.headers.get('Content-Length','0'))
                 if not 0<length<=65536:raise ValueError('Richiesta troppo grande o vuota')
@@ -481,7 +481,7 @@ def make_server(control,port=0):
                 elif action=='traffic_configure':control.traffic.configure(body.get('settings'))
                 elif action=='traffic_start':
                     options=body.get('settings') or {}
-                    if not isinstance(options,dict):raise ValueError('Opzioni non valide')
+                    if not isinstance(options,dict):raise ValueError('Invalid options')
                     control.traffic.start(options.get('acknowledge'),options.get('duration_s'))
                 elif action=='traffic_stop':control.traffic.stop()
                 else:raise ValueError('Azione sconosciuta')
@@ -500,7 +500,7 @@ def launch(args,modem):
     server=make_server(control,args.gui_port)
     url=f'http://127.0.0.1:{server.server_port}/'
     print(f'GUI NetlabRadio: {url}',flush=True)
-    print('Ctrl-C nel terminale chiude GUI server e radio.',flush=True)
+    print('Press Ctrl-C in this terminal to close the GUI server and the radio.',flush=True)
     thread=threading.Thread(target=server.serve_forever,daemon=True,name='gui-http')
     thread.start()
     done=threading.Event()

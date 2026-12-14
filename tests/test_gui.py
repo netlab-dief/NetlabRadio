@@ -19,7 +19,7 @@ import gui
 
 def args():
     return argparse.Namespace(tx_gain=1.,rx_gain=.75,sample_rate=10e6,lo_offset=0,
-                              freq=5860e6,encoding=3,chan_est=0,pdu_length=500,interval=1000,
+                              freq=5860e6,encoding=3,chan_est=0,
                               gui_demo=True,tx_host='127.0.0.1',tx_port=52001,
                               rx_host='127.0.0.1',rx_port=51001,pcap='unused.pcap',
                               src=bytes.fromhex('04e548203bc8'),dst=b'\xff'*6,bssid=b'\xff'*6,
@@ -289,7 +289,7 @@ class ControlTests(unittest.TestCase):
         before=c.snapshot()['config']
         with self.assertRaises(ValueError):c.configure({'rx_gain':.4,'encoding':100})
         self.assertEqual(c.snapshot()['config'],before)
-        for bad in ({'rx_gain':float('nan')},{'interval':99},{'tx_gain':True},{'pdu_length':4.5},{'unknown':1}):
+        for bad in ({'rx_gain':float('nan')},{'rx_gain':1.5},{'tx_gain':True},{'encoding':2.5},{'pdu_length':500},{'unknown':1}):
             with self.assertRaises(ValueError):c.configure(bad)
 
     def test_480_latest_carrier_samples(self):

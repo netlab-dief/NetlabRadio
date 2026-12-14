@@ -239,7 +239,7 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(len(frames), 2)
         self.assertAlmostEqual(frames[1].time_s - frames[0].time_s, 1.25)
         self.assertEqual(frames[0].msdu, t.LLC_SNAP_GN + b'GN-payload')
-        self.assertEqual(info['skipped'], {'Ethernet non GeoNetworking': 1})
+        self.assertEqual(info['skipped'], {'Ethernet frame is not GeoNetworking': 1})
 
 
 class ValidationTests(unittest.TestCase):
@@ -264,7 +264,7 @@ class ValidationTests(unittest.TestCase):
         self.assertEqual(cfg['workload']['kind'], 'static')
         self.assertNotIn('duration_s', cfg)
         controller = t.TrafficController(m)
-        self.assertIn('Avviare prima la radio', controller.refusal())
+        self.assertIn('Start the radio first', controller.refusal())
         with self.assertRaisesRegex(ValueError, 'radio'):
             controller.start(t.HW_ACK, 1.)
         self.assertIn('--traffic-no-hw-tx', t.TrafficController(m, enabled=False).refusal())
@@ -285,7 +285,7 @@ class OccupancyTests(unittest.TestCase):
 
 def hw_args(**extra):
     a = argparse.Namespace(tx_gain=.3, rx_gain=.75, sample_rate=10e6, lo_offset=0, freq=5860e6, encoding=3,
-                           chan_est=0, pdu_length=500, interval=1000, gui_demo=False, tx_host='127.0.0.1',
+                           chan_est=0, gui_demo=False, tx_host='127.0.0.1',
                            tx_port=52001, rx_host='127.0.0.1', rx_port=51001, pcap='unused.pcap',
                            src=bytes.fromhex('04e548203bc8'), dst=b'\xff' * 6, bssid=b'\xff' * 6,
                            amplitude=.15, threshold=.72, mode='tx', queue_blocks=4, block_size=4096,
@@ -333,9 +333,9 @@ class HardwareTests(unittest.TestCase):
 
     def test_session_transmits_frames_at_generation_time_through_existing_phy(self):
         def body(c):
-            with self.assertRaisesRegex(ValueError, 'Conferma'):
+            with self.assertRaisesRegex(ValueError, 'Confirmation'):
                 c.traffic.start('yes', 1)
-            with self.assertRaisesRegex(ValueError, 'Durata'):
+            with self.assertRaisesRegex(ValueError, 'duration'):
                 c.traffic.start(t.HW_ACK, 60)
             c.traffic.configure({'groups': [dict(G, count=3, model='periodic', rate_hz=10)]})
             c.traffic.start(t.HW_ACK, 1.)
@@ -414,7 +414,7 @@ class HardwareTests(unittest.TestCase):
             self.wait(c)
         c, bursts = self.run_radio(hw_args(traffic_max_frames=40), capped)
         self.assertEqual(len(bursts), 40)
-        self.assertIn('numero massimo', c.traffic.snapshot()['error'])
+        self.assertIn('maximum number', c.traffic.snapshot()['error'])
 
         def body(c):
             c.traffic.start(t.HW_ACK, 3.)
@@ -424,7 +424,7 @@ class HardwareTests(unittest.TestCase):
         c, bursts = self.run_radio(hw_args(), body)
         s = c.traffic.snapshot()
         self.assertEqual(s['state'], 'error')
-        self.assertIn('Radio fermata', s['error'])
+        self.assertIn('Radio stopped', s['error'])
         self.assertFalse(s['limits']['active'])
         self.assertLess(s['summary']['elapsed_s'], 1.5)
 

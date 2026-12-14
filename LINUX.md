@@ -145,9 +145,9 @@ Install library, utilities and images from a consistent UHD installation.
 
 ## Traffic generator
 
-The IEEE 802.11p Traffic Generator tab works the same way on Linux
+Traffic Generator mode works the same way on Linux
 ([TRAFFIC_GENERATOR.md](TRAFFIC_GENERATOR.md)): start the radio in `tx` or
-`trx` mode, then start the generator in the tab with the confirmation
+`trx` mode, then switch to Traffic Generator mode and start the generator with the confirmation
 checkbox. It requires an isolated, attenuated RF setup
 (`--traffic-no-hw-tx` disables it). The optional tshark test is skipped when
 Wireshark's `tshark` is not installed.

@@ -78,7 +78,7 @@ BIN_NS = 100_000_000
 HW_ACK = 'ISOLATED-ATTENUATED-LAB'
 HW_DURATION_CAP_S = 600.
 
-DEFAULT_GROUP = {'name': 'gruppo', 'count': 1, 'message': 'cam', 'model': 'etsi_cam',
+DEFAULT_GROUP = {'name': 'group', 'count': 1, 'message': 'cam', 'model': 'etsi_cam',
                  'rate_hz': 10., 'jitter': 0.1, 'size_min': 200, 'size_max': 200,
                  'encoding': 2, 'ac': 'AC_BE', 'station_type': 5, 'speed_mps': 13.9,
                  'btp_port': 0, 'trace_source': 'all', 'mac': ''}
@@ -90,7 +90,7 @@ DEFAULT_CONFIG = {
                  'start': .2, 'end': 1., 'ramp_s': 60.},
     'trace_speed': 1., 'trace_loop': True,
     'log_limit': 200000,
-    'groups': [dict(DEFAULT_GROUP, name='veicoli', count=10),
+    'groups': [dict(DEFAULT_GROUP, name='vehicles', count=10),
                dict(DEFAULT_GROUP, name='RSU', count=1, model='periodic', rate_hz=1.,
                     station_type=15, speed_mps=0.)],
 }
@@ -108,7 +108,7 @@ def format_mac(mac):
 def parse_mac_text(text):
     raw = bytes.fromhex(str(text).replace(':', '').replace('-', ''))
     if len(raw) != 6:
-        raise ValueError(f'MAC non valido: {text}')
+        raise ValueError(f'Invalid MAC: {text}')
     return raw
 
 
@@ -125,13 +125,13 @@ class BitWriter:
     def put(self, value, width):
         if width:
             if not 0 <= value < (1 << width):
-                raise ValueError(f'{value} non rappresentabile in {width} bit')
+                raise ValueError(f'{value} does not fit in {width} bits')
             self.value = (self.value << width) | value
             self.size += width
 
     def integer(self, value, low, high):
         if not low <= value <= high:
-            raise ValueError(f'{value} fuori da {low}..{high}')
+            raise ValueError(f'{value} outside {low}..{high}')
         self.put(value - low, (high - low).bit_length())
 
     def octets(self):
@@ -239,7 +239,7 @@ def qos_data_mpdu(src, sequence, user_priority, msdu, dst=BROADCAST, bssid=BROAD
     frame = (struct.pack('<HH', 0x0088, 0) + dst + src + bssid +
              struct.pack('<HH', (sequence & 4095) << 4, user_priority & 7) + msdu)
     if len(frame) + 4 > 4095:
-        raise ValueError('PSDU oltre 4095 byte')
+        raise ValueError('PSDU larger than 4095 bytes')
     return frame + struct.pack('<I', zlib.crc32(frame))
 
 
@@ -255,15 +255,15 @@ class TraceFrame:
 def _mpdu_payload(mpdu, has_fcs):
     """Return (source, msdu) for an unprotected 802.11 data MPDU."""
     if len(mpdu) < 24:
-        raise ValueError('MPDU corto')
+        raise ValueError('MPDU too short')
     fc = int.from_bytes(mpdu[:2], 'little')
     if (fc >> 2) & 3 != 2:
-        raise ValueError('non DATA')
+        raise ValueError('not a DATA frame')
     subtype = (fc >> 4) & 15
     if subtype & 4:
-        raise ValueError('DATA senza payload')
+        raise ValueError('DATA frame without payload')
     if fc & 0x4000:
-        raise ValueError('protetto')
+        raise ValueError('protected frame')
     if has_fcs is None:
         has_fcs = len(mpdu) >= 28 and struct.pack('<I', zlib.crc32(mpdu[:-4])) == mpdu[-4:]
     header = 24 + (6 if fc & 0x300 == 0x300 else 0)
@@ -271,13 +271,13 @@ def _mpdu_payload(mpdu, has_fcs):
         header += 2 + (4 if fc & 0x8000 else 0)
     end = len(mpdu) - (4 if has_fcs else 0)
     if end <= header:
-        raise ValueError('payload vuoto')
+        raise ValueError('empty payload')
     return mpdu[10:16], mpdu[header:end]
 
 
 def _radiotap(packet):
     if len(packet) < 8:
-        raise ValueError('Radiotap corto')
+        raise ValueError('Radiotap header too short')
     length = int.from_bytes(packet[2:4], 'little')
     words = [int.from_bytes(packet[4:8], 'little')]
     offset = 8
@@ -302,14 +302,14 @@ def _decode_packet(linktype, packet):
         return _mpdu_payload(packet, None)
     if linktype == 1:
         if len(packet) < 14:
-            raise ValueError('Ethernet corto')
+            raise ValueError('Ethernet frame too short')
         ethertype, start = int.from_bytes(packet[12:14], 'big'), 14
         if ethertype == 0x8100:
             ethertype, start = int.from_bytes(packet[16:18], 'big'), 18
         if ethertype != 0x8947:
-            raise ValueError('Ethernet non GeoNetworking')
+            raise ValueError('Ethernet frame is not GeoNetworking')
         return packet[6:12], LLC_SNAP_GN + packet[start:]
-    raise ValueError(f'linktype {linktype} non supportato')
+    raise ValueError(f'linktype {linktype} not supported')
 
 
 def _pcap_records(data):
@@ -319,7 +319,7 @@ def _pcap_records(data):
     elif magic in (b'\xa1\xb2\xc3\xd4', b'\xa1\xb2\x3c\x4d'):
         endian = '>'
     else:
-        raise ValueError('Formato PCAP non riconosciuto')
+        raise ValueError('Unrecognized PCAP format')
     scale = 1e-9 if magic in (b'\x4d\x3c\xb2\xa1', b'\xa1\xb2\x3c\x4d') else 1e-6
     linktype = struct.unpack(endian + 'I', data[20:24])[0] & 0x0fffffff
     offset = 24
@@ -377,14 +377,14 @@ def read_trace(data, limit=200000):
             skipped[str(exc)] += 1
             continue
         if len(msdu) > 2304:
-            skipped['MSDU oltre 2304 byte'] += 1
+            skipped['MSDU larger than 2304 bytes'] += 1
             continue
         frames.append(TraceFrame(timestamp, bytes(source), bytes(msdu)))
         if len(frames) >= limit:
-            skipped['limite frame raggiunto'] += 1
+            skipped['frame limit reached'] += 1
             break
     if not frames:
-        raise ValueError('Nessun frame DATA 802.11 / GeoNetworking riproducibile nel file')
+        raise ValueError('No replayable 802.11 DATA / GeoNetworking frames in the file')
     frames.sort(key=lambda f: f.time_s)
     return frames, {'linktypes': {str(k): v for k, v in linktypes.items()},
                     'skipped': dict(skipped)}
@@ -414,12 +414,12 @@ class Trace:
 
 def _number(value, name, low, high, integer=False):
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
-        raise ValueError(f'{name}: valore numerico richiesto')
+        raise ValueError(f'{name}: a numeric value is required')
     if not low <= value <= high:
-        raise ValueError(f'{name} fuori intervallo {low}..{high}')
+        raise ValueError(f'{name} outside the range {low}..{high}')
     if integer:
         if int(value) != value:
-            raise ValueError(f'{name} deve essere intero')
+            raise ValueError(f'{name} must be an integer')
         return int(value)
     return float(value)
 
@@ -427,91 +427,91 @@ def _number(value, name, low, high, integer=False):
 def validate_config(config, trace=None):
     """Return a complete, validated copy of a traffic configuration."""
     if not isinstance(config, dict):
-        raise ValueError('Configurazione: oggetto JSON atteso')
+        raise ValueError('Configuration: JSON object expected')
     unknown = set(config) - set(DEFAULT_CONFIG)
     if unknown:
-        raise ValueError('Campi sconosciuti: ' + ', '.join(sorted(unknown)))
+        raise ValueError('Unknown fields: ' + ', '.join(sorted(unknown)))
     merged = json.loads(json.dumps(DEFAULT_CONFIG))
     merged.update(json.loads(json.dumps(config)))
     out = {}
     out['seed'] = _number(merged['seed'], 'seed', 0, 2**32 - 1, True)
-    out['queue_limit'] = _number(merged['queue_limit'], 'coda max', 1, 1024, True)
+    out['queue_limit'] = _number(merged['queue_limit'], 'queue limit', 1, 1024, True)
     out['log_limit'] = _number(merged['log_limit'], 'log_limit', 0, 2000000, True)
     out['station_id_base'] = _number(merged['station_id_base'], 'station ID base', 0, 2**32 - 1, True)
-    out['origin_lat'] = _number(merged['origin_lat'], 'latitudine', -89, 89)
-    out['origin_lon'] = _number(merged['origin_lon'], 'longitudine', -179, 179)
+    out['origin_lat'] = _number(merged['origin_lat'], 'latitude', -89, 89)
+    out['origin_lon'] = _number(merged['origin_lon'], 'longitude', -179, 179)
     out['cam_check_ms'] = _number(merged['cam_check_ms'], 'T_CheckCamGen', 10, 100, True)
-    out['trace_speed'] = _number(merged['trace_speed'], 'velocità trace', .01, 100)
-    out['max_wait_ms'] = _number(merged['max_wait_ms'], 'attesa massima in coda', 1, 10000)
+    out['trace_speed'] = _number(merged['trace_speed'], 'trace speed', .01, 100)
+    out['max_wait_ms'] = _number(merged['max_wait_ms'], 'maximum queue wait', 1, 10000)
     if not isinstance(merged['trace_loop'], bool):
-        raise ValueError('trace_loop deve essere booleano')
+        raise ValueError('trace_loop must be a boolean')
     out['trace_loop'] = merged['trace_loop']
     try:
         prefix = bytes.fromhex(str(merged['mac_prefix']).replace(':', '').replace('-', ''))
     except ValueError:
         prefix = b''
     if len(prefix) != 3 or prefix[0] & 1 or not prefix[0] & 2:
-        raise ValueError('Prefisso MAC: 3 byte, unicast e locally administered (es. 02:11:00)')
+        raise ValueError('MAC prefix: 3 bytes, unicast and locally administered (e.g. 02:11:00)')
     out['mac_prefix'] = format_mac(prefix)
     workload = merged['workload']
     if not isinstance(workload, dict) or set(workload) - set(DEFAULT_CONFIG['workload']):
-        raise ValueError('workload non valido')
+        raise ValueError('invalid workload')
     workload = dict(DEFAULT_CONFIG['workload'], **workload)
     if workload['kind'] not in ('static', 'step', 'ramp'):
-        raise ValueError('workload: static, step oppure ramp')
+        raise ValueError('workload: static, step or ramp')
     if workload['target'] not in ('rate', 'stations'):
-        raise ValueError('workload target: rate oppure stations')
+        raise ValueError('workload target: rate or stations')
     top = 10. if workload['target'] == 'rate' else 1.
     steps = workload['steps']
     if not isinstance(steps, list) or not 1 <= len(steps) <= 100:
-        raise ValueError('workload a gradini: 1..100 gradini')
+        raise ValueError('step workload: 1..100 steps')
     clean_steps = []
     for step in steps:
         if not isinstance(step, (list, tuple)) or len(step) != 2:
-            raise ValueError('Gradino: [tempo_s, livello]')
-        t = _number(step[0], 'tempo gradino', 0, 3600)
+            raise ValueError('Step: [time_s, level]')
+        t = _number(step[0], 'step time', 0, 3600)
         if clean_steps and t <= clean_steps[-1][0]:
-            raise ValueError('Gradini con tempi strettamente crescenti')
-        clean_steps.append([t, _number(step[1], 'livello gradino', 0, top)])
+            raise ValueError('Step times must be strictly increasing')
+        clean_steps.append([t, _number(step[1], 'step level', 0, top)])
     out['workload'] = {'kind': workload['kind'], 'target': workload['target'], 'steps': clean_steps,
-                       'start': _number(workload['start'], 'livello iniziale rampa', 0, top),
-                       'end': _number(workload['end'], 'livello finale rampa', 0, top),
-                       'ramp_s': _number(workload['ramp_s'], 'durata rampa', .1, 3600)}
+                       'start': _number(workload['start'], 'ramp start level', 0, top),
+                       'end': _number(workload['end'], 'ramp end level', 0, top),
+                       'ramp_s': _number(workload['ramp_s'], 'ramp duration', .1, 3600)}
     groups = merged['groups']
     if not isinstance(groups, list) or not 1 <= len(groups) <= 32:
-        raise ValueError('Da 1 a 32 gruppi di stazioni')
+        raise ValueError('From 1 to 32 station groups')
     out['groups'] = []
     total = 0
     fixed_macs = set()
     for number, group in enumerate(groups, 1):
         if not isinstance(group, dict) or set(group) - set(DEFAULT_GROUP):
-            raise ValueError(f'Gruppo {number}: campi non validi')
+            raise ValueError(f'Group {number}: invalid fields')
         g = dict(DEFAULT_GROUP, **group)
-        label = f'Gruppo {number}'
-        clean = {'name': str(g['name'])[:40] or f'gruppo{number}',
-                 'count': _number(g['count'], f'{label} stazioni', 1, 512, True),
-                 'rate_hz': _number(g['rate_hz'], f'{label} frequenza', .01, 100),
+        label = f'Group {number}'
+        clean = {'name': str(g['name'])[:40] or f'group{number}',
+                 'count': _number(g['count'], f'{label} stations', 1, 512, True),
+                 'rate_hz': _number(g['rate_hz'], f'{label} rate', .01, 100),
                  'jitter': _number(g['jitter'], f'{label} jitter', 0, .99),
-                 'size_min': _number(g['size_min'], f'{label} dimensione min', 0, MAX_GENERIC_PAYLOAD, True),
-                 'size_max': _number(g['size_max'], f'{label} dimensione max', 0, MAX_GENERIC_PAYLOAD, True),
+                 'size_min': _number(g['size_min'], f'{label} min size', 0, MAX_GENERIC_PAYLOAD, True),
+                 'size_max': _number(g['size_max'], f'{label} max size', 0, MAX_GENERIC_PAYLOAD, True),
                  'encoding': _number(g['encoding'], f'{label} PHY', 0, 7, True),
-                 'station_type': _number(g['station_type'], f'{label} tipo stazione', 0, 15, True),
-                 'speed_mps': _number(g['speed_mps'], f'{label} velocità', 0, 70),
-                 'btp_port': _number(g['btp_port'], f'{label} porta BTP', 0, 65535, True)}
+                 'station_type': _number(g['station_type'], f'{label} station type', 0, 15, True),
+                 'speed_mps': _number(g['speed_mps'], f'{label} speed', 0, 70),
+                 'btp_port': _number(g['btp_port'], f'{label} BTP port', 0, 65535, True)}
         if clean['size_min'] > clean['size_max']:
-            raise ValueError(f'{label}: dimensione min > max')
+            raise ValueError(f'{label}: min size > max size')
         if clean['station_type'] not in STATION_TYPES:
-            raise ValueError(f'{label}: tipo stazione non definito nel CDD')
+            raise ValueError(f'{label}: station type not defined in the CDD')
         if g['message'] not in MESSAGES:
-            raise ValueError(f'{label}: messaggio cam, generic o pcap')
+            raise ValueError(f'{label}: message must be cam, generic or pcap')
         if g['model'] not in MODELS:
-            raise ValueError(f'{label}: modello non valido')
+            raise ValueError(f'{label}: invalid model')
         if g['ac'] not in AC_RANK:
-            raise ValueError(f'{label}: access category non valida')
+            raise ValueError(f'{label}: invalid access category')
         if g['model'] == 'etsi_cam' and g['message'] != 'cam':
-            raise ValueError(f'{label}: il modello etsi_cam richiede messaggi CAM')
+            raise ValueError(f'{label}: the etsi_cam model requires CAM messages')
         if g['model'] == 'trace' and g['message'] != 'pcap':
-            raise ValueError(f'{label}: il modello trace richiede messaggi pcap')
+            raise ValueError(f'{label}: the trace model requires pcap messages')
         clean.update(message=g['message'], model=g['model'], ac=g['ac'])
         source = str(g['trace_source'] or 'all').strip().lower()
         if source != 'all':
@@ -521,28 +521,28 @@ def validate_config(config, trace=None):
         if mac:
             raw = parse_mac_text(mac)
             if raw[0] & 1:
-                raise ValueError(f'{label}: MAC sorgente multicast')
+                raise ValueError(f'{label}: multicast source MAC')
             if clean['count'] != 1:
-                raise ValueError(f'{label}: MAC fisso solo con una stazione')
+                raise ValueError(f'{label}: a fixed MAC requires a single station')
             if raw in fixed_macs:
-                raise ValueError(f'{label}: MAC duplicato')
+                raise ValueError(f'{label}: duplicate MAC')
             fixed_macs.add(raw)
             mac = format_mac(raw)
         clean['mac'] = mac
         if g['message'] == 'pcap':
             if trace is None:
-                raise ValueError(f'{label}: caricare prima un file PCAP')
+                raise ValueError(f'{label}: upload a PCAP file first')
             if not trace.select(source):
-                raise ValueError(f'{label}: nessun frame del trace con sorgente {source}')
+                raise ValueError(f'{label}: no trace frames from source {source}')
         total += clean['count']
         out['groups'].append(clean)
     if total > 512:
-        raise ValueError('Massimo 512 stazioni virtuali')
+        raise ValueError('At most 512 virtual stations')
     if out['station_id_base'] + total - 1 > 2**32 - 1:
-        raise ValueError('Station ID oltre 4294967295')
+        raise ValueError('Station ID above 4294967295')
     derived = {prefix + i.to_bytes(3, 'big') for i in range(total)}
     if derived & fixed_macs:
-        raise ValueError('Un MAC fisso coincide con un MAC derivato dal prefisso')
+        raise ValueError('A fixed MAC collides with a MAC derived from the prefix')
     return out
 
 
@@ -1005,7 +1005,7 @@ def frames_for_pcap(gen, which):
     elif which == 'transmitted':
         items = [(f.tx_unix, f) for f in gen.log if f.status == 'transmitted']
     else:
-        raise ValueError('Insieme PCAP: generated oppure transmitted')
+        raise ValueError('PCAP set: generated or transmitted')
     items.sort(key=lambda item: item[0])
     return items
 
@@ -1168,14 +1168,14 @@ class TrafficController:
     def configure(self, config):
         with self.lock:
             if self.running():
-                raise ValueError('Fermare il generatore prima di modificarlo')
+                raise ValueError('Stop the generator before changing it')
             self.config = validate_config(config, self.trace)
 
     def load_trace(self, data, name='trace.pcap'):
         trace = Trace(data, name)
         with self.lock:
             if self.running():
-                raise ValueError('Fermare il generatore prima di caricare un trace')
+                raise ValueError('Stop the generator before uploading a trace')
             self.trace = trace
             return trace.summary
 
@@ -1189,7 +1189,7 @@ class TrafficController:
     def radio_stopped(self):
         with self.cond:
             if self.active:
-                self.error = 'Radio fermata: generatore interrotto'
+                self.error = 'Radio stopped: generator interrupted'
                 self.stop_event.set()
             self.cond.notify_all()
 
@@ -1197,37 +1197,37 @@ class TrafficController:
     def refusal(self, acknowledge=None, duration=None):
         limits = self.limits
         if not limits['enabled']:
-            return 'Generatore disabilitato (--traffic-no-hw-tx o modalità demo)'
+            return 'Generator disabled (--traffic-no-hw-tx or demo mode)'
         radio = self.radio_state()
         if radio.get('demo'):
-            return 'Modalità demo: nessuna radio'
+            return 'Demo mode: no radio'
         if not radio.get('running') or not radio.get('ready'):
-            return 'Avviare prima la radio (scheda Modem) in modalità tx o trx'
+            return 'Start the radio first (SDR Modem mode) in tx or trx mode'
         if radio.get('mode') not in ('tx', 'trx'):
-            return 'La radio non ha un percorso TX (modalità rx)'
+            return 'The radio has no TX path (rx mode)'
         applied = radio.get('applied', {})
         if applied.get('sample_rate') != SAMPLE_RATE:
-            return 'Il generatore richiede 10 MS/s (canale 802.11p da 10 MHz)'
+            return 'The generator requires 10 MS/s (10 MHz 802.11p channel)'
         if applied.get('tx_gain', 1) > limits['max_tx_gain']:
-            return f"tx_gain {applied.get('tx_gain')} oltre il limite {limits['max_tx_gain']}"
+            return f"tx_gain {applied.get('tx_gain')} above the limit {limits['max_tx_gain']}"
         if acknowledge is not None and acknowledge != HW_ACK:
-            return 'Conferma del setup RF isolato e attenuato mancante'
+            return 'Confirmation of an isolated, attenuated RF setup is missing'
         if duration is not None and not 0 < duration <= limits['max_duration_s']:
-            return f"Durata ammessa: 0..{limits['max_duration_s']} s"
+            return f"Allowed duration: 0..{limits['max_duration_s']} s"
         return ''
 
     def check(self, args):
         """Re-checked by the modem's TX thread before every burst."""
         if not self.active:
-            return 'generatore non attivo'
+            return 'generator not active'
         if time.monotonic() > self.deadline:
-            return 'durata massima raggiunta'
+            return 'maximum duration reached'
         if getattr(args, 'tx_gain', 1) > self.limits['max_tx_gain']:
-            return 'tx_gain oltre il limite'
+            return 'tx_gain above the limit'
         if getattr(args, 'sample_rate', 0) != SAMPLE_RATE:
-            return 'sample rate diverso da 10 MS/s'
+            return 'sample rate is not 10 MS/s'
         if self.gen.totals['transmitted'] >= self.limits['max_frames']:
-            return 'numero massimo di frame raggiunto'
+            return 'maximum number of frames reached'
         return ''
 
     # -- TX thread interface ------------------------------------------------------
@@ -1259,17 +1259,17 @@ class TrafficController:
     def refused(self, frame, reason):
         with self.lock:
             self.gen.mark(frame, 'refused')
-            if reason != 'generatore non attivo':
-                self.error = self.error or f'Generatore interrotto: {reason}'
+            if reason != 'generator not active':
+                self.error = self.error or f'Generator interrupted: {reason}'
                 self.stop_event.set()
 
     # -- sessions -------------------------------------------------------------------
     def start(self, acknowledge=None, duration=None):
         with self.lock:
             if self.running():
-                raise ValueError('Generatore già in esecuzione')
+                raise ValueError('Generator already running')
             if duration is None:
-                raise ValueError('Durata richiesta')
+                raise ValueError('Duration required')
             duration = _number(duration, 'durata', .1, HW_DURATION_CAP_S)
             refusal = self.refusal(acknowledge if acknowledge is not None else '', duration)
             if refusal:
@@ -1303,7 +1303,7 @@ class TrafficController:
                     self._sample_rx(min(now, end - 1))
                     radio = self.radio_state()
                     if not radio.get('running') or not radio.get('ready'):
-                        self.error = self.error or 'Radio fermata: generatore interrotto'
+                        self.error = self.error or 'Radio stopped: generator interrupted'
                         break
                     self.cond.notify_all()
                 if now >= end:
@@ -1361,9 +1361,9 @@ class TrafficController:
         with self.lock:
             gen = self.gen
             if gen is None:
-                raise ValueError('Nessuna sessione da esportare')
+                raise ValueError('No session to export')
             if self.running() and kind.endswith('.pcap'):
-                raise ValueError('Fermare il generatore prima di esportare il PCAP')
+                raise ValueError('Stop the generator before exporting the PCAP')
             if kind in ('generated.pcap', 'transmitted.pcap'):
                 return pcap_bytes(gen, self.phy, kind.split('.')[0], self.frequency), 'application/vnd.tcpdump.pcap'
             if kind == 'stations.csv':
@@ -1377,4 +1377,4 @@ class TrafficController:
                         'summary': gen.summary(), 'measured_occupancy': self.rx_meter.snapshot(),
                         'trace': self.trace.summary if self.trace else None}
                 return json.dumps(body, indent=2).encode(), 'application/json'
-        raise ValueError('Esportazione sconosciuta')
+        raise ValueError('Unknown export')
