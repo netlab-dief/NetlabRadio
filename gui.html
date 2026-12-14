@@ -154,14 +154,14 @@ pre{font:11px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--s
   <div class="field"><label for="freq">Center frequency <small>70–6000 MHz</small></label>
    <div class="input-row"><input id="freq" type="number" min="70" max="6000" step="any" value="5860"><span class="unit">MHz</span><select id="freq_preset" aria-label="Channel preset"><option value="">Custom</option></select></div></div>
   <div class="field"><label for="sample_rate">Sample rate <small>0.0625–61.44 MS/s</small></label>
-   <div class="input-row"><input id="sample_rate" type="number" min="0.0625" max="61.44" step="any" value="10"><span class="unit">MS/s</span><select id="sample_rate_preset" aria-label="Sample rate preset"><option value="">Custom</option><option value="5">5 MS/s</option><option value="10" selected>10 MS/s · 802.11p</option><option value="20">20 MS/s</option></select></div></div>
+   <div class="input-row"><input id="sample_rate" type="number" min="0.0625" max="61.44" step="any" value="10"><span class="unit">MS/s</span><select id="sample_rate_preset" aria-label="Sample rate preset"><option value="">Custom</option><option value="5">5 MS/s</option><option value="10" selected>10 MS/s · 802.11p</option><option value="20">20 MS/s</option><option value="30.72">30.72 MS/s · spectrum</option><option value="40">40 MS/s · spectrum</option><option value="50">50 MS/s · spectrum</option><option value="56">56 MS/s · spectrum</option><option value="61.44">61.44 MS/s · B200 max</option></select></div></div>
   <div class="field"><label for="rf_bandwidth">Analog RF filter <small>0 = auto · 0.2–56 MHz</small></label>
    <div class="input-row"><input id="rf_bandwidth" type="number" min="0" max="56" step="any" value="0"><span class="unit">MHz</span></div></div>
   <div class="field"><label for="lo_offset">LO offset</label>
    <div class="input-row"><select id="lo_offset"><option value="0">0 Hz</option><option value="6000000">6 MHz</option><option value="11000000">11 MHz</option></select></div></div>
   <div class="apply-row"><button id="radio_apply" class="btn-primary">Apply frequency &amp; bandwidth</button><span id="pending"></span></div>
   <div id="radio_summary" class="applied">Applied: —</div>
-  <p class="hint">Use 10 MS/s for 10 MHz 802.11p. Sample rate sets the captured span; the RF filter sets the analog bandwidth. Rates other than 5/10/20 MS/s use non-standard OFDM timing: fine for spectrum viewing, not for 802.11 decoding. Manual values apply with the button, Enter, or when leaving the field.</p>
+  <p class="hint">Use 10 MS/s for 10 MHz 802.11p. Sample rate sets the captured span; the RF filter sets the analog bandwidth. Rates other than 5/10/20 MS/s use non-standard OFDM timing: fine for spectrum viewing, not for 802.11 decoding. Above ~30 MS/s the B200 needs USB 3 and the host may drop blocks; the analog filter tops out at 56 MHz, so the edges of a 61.44 MS/s span are attenuated. Manual values apply with the button, Enter, or when leaving the field.</p>
  </section>
  <section class="card">
   <div class="card-head"><h2>Gain &amp; antennas</h2></div>
@@ -366,7 +366,7 @@ const antennaFields=new Set(['rx_antenna','tx_antenna']);
 const mhzFields=new Set(['sample_rate','rf_bandwidth','freq']);
 const modemVisible=()=>!$('tab_modem').hidden;
 for(const [freq,label] of metadata.channels){const opt=document.createElement('option');opt.value=freq;opt.textContent=`Ch ${label.trim()}`;$('freq_preset').append(opt);}
-function syncPresets(){const freq=Number($('freq').value)*1e6,rate=Number($('sample_rate').value);$('freq_preset').value=metadata.channels.some(([f])=>f===freq)?String(freq):'';$('sample_rate_preset').value=[5,10,20].includes(rate)?String(rate):'';}
+function syncPresets(){const freq=Number($('freq').value)*1e6,rate=Number($('sample_rate').value);$('freq_preset').value=metadata.channels.some(([f])=>f===freq)?String(freq):'';$('sample_rate_preset').value=[5,10,20,30.72,40,50,56,61.44].includes(rate)?String(rate):'';}
 $('freq_preset').addEventListener('change',()=>{if($('freq_preset').value){$('freq').value=Number($('freq_preset').value)/1e6;scheduleEdit();}});
 $('sample_rate_preset').addEventListener('change',()=>{if($('sample_rate_preset').value){$('sample_rate').value=$('sample_rate_preset').value;scheduleEdit();}});
 for(const [target,name,labels] of [['encodings','encoding',metadata.encodings],['equalizers','chan_est',metadata.equalizers]]){

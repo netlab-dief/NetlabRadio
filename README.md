@@ -34,7 +34,8 @@ transmission order, safeguards and limitations. It contains no DCC logic.
 ## Manual frequency and bandwidth controls
 
 The GUI now accepts numeric radio settings, with the original channel and
-5/10/20 MS/s preset menus retained as shortcuts:
+5/10/20 MS/s preset menus retained as shortcuts (plus wide-span spectrum presets
+at 30.72, 40, 50, 56 and 61.44 MS/s, the B200 maximum):
 
 | GUI field | Unit | Accepted input |
 |---|---|---|
@@ -171,7 +172,7 @@ those in `SDR/ieee80211p.py`:
 | Element | Implementation |
 |---|---|
 | `tx_gain` | Slider and numeric value, 0..1, step 0.01, default 1 |
-| `samp_rate` | Numeric MS/s input; 5 / 10 / 20 presets retained, default 10 |
+| `samp_rate` | Numeric MS/s input; 5 / 10 / 20 presets retained, plus 30.72 / 40 / 50 / 56 / 61.44 for wide-span spectrum viewing; default 10 |
 | `lo_offset` | 0 / 6000000 / 11000000 Hz |
 | RX `gain` | Slider and numeric value, 0..1, step 0.01, default 0.75 |
 | `freq` | Numeric MHz input, plus the same 67 channel/frequency/11a-g-p presets |
