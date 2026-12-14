@@ -5,3 +5,4 @@ uhd-images/*
 uhd-images-linux/
 *.pyc
 *.pcap
+*.DS_Store
