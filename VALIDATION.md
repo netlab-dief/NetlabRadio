@@ -1,5 +1,22 @@
 # Validation performed
 
+## Optional scenario save/load — December 14, 2026
+
+- Full suite: **110 tests passed**. Added archive roundtrips through real files,
+  identical IQ/schedule/identifier and report restoration, including overload,
+  step workloads, empty scenarios, fractional durations and PCAP replay without
+  the original trace. Import is tested with the encoder and generation disabled.
+- Rejected malformed versions/formats, corrupted/truncated/extra data, invalid
+  FCS/IQ, overlapping/missing/duplicate schedule entries and duration/frame/RAM
+  limit violations. Failed imports preserve the existing scenario; active runs
+  refuse file operations. Imported amplitude is preserved across modem settings.
+- HTTP tests cover authenticated upload, download headers, restoration and
+  repeated byte-identical download. Existing RAM-only preparation tests pass.
+- Browser demo: loaded a saved 0.2 s scenario at amplitude 0.1 into an app using
+  the default amplitude, verified restored ID/duration and enabled Save, and
+  downloaded it. The download matched the original file byte for byte. No
+  browser console errors. No RF transmission was performed.
+
 ## Repeatable IQ in RAM — December 14, 2026
 
 - Sample-index planning and repeated frozen IQ verified without file I/O;

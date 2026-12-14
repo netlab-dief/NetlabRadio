@@ -1077,7 +1077,7 @@ def run(args, control=None):
                                     refusal = traffic.check(args)
                                     if refusal:
                                         raise RuntimeError(refusal)
-                                    if args.amplitude != scenario.amplitude:
+                                    if not traffic.scenario_imported and args.amplitude != scenario.amplitude:
                                         raise RuntimeError('Amplitude changed: prepare the scenario again')
                                     radio.transmit_scenario(scenario,
                                         lambda: stop.is_set() or traffic.stop_event.is_set(),

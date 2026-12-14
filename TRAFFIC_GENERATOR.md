@@ -21,7 +21,7 @@ Files: `its_traffic.py` (stations, frames, queue, controller), the
 the generator TX thread and limits in `ieee80211p_native.py`, tests in
 `tests/test_traffic.py`.
 
-## Repeatable IQ mode (RAM only)
+## Repeatable IQ mode
 
 The GUI defaults to **Repeatable IQ (RAM)**. Configure the existing station
 groups, seed, workload and duration, then click **Prepare scenario in RAM**.
@@ -29,8 +29,9 @@ Preparation needs no radio and can be cancelled. It freezes the CAM content
 (including ITS timestamps), scrambler seeds, encoded IQ and sample schedule.
 **Transmit scenario** reuses that same prepared object on every run. Do not
 prepare again between repetitions: a new preparation freezes a new content epoch.
-Closing the application loses the scenario; there is no scenario save/load,
-IQ file, temporary file or memory-mapped disk storage.
+Preparation and playback remain entirely in RAM, with no automatic scenario
+files, temporary files or memory-mapped storage. **Save scenario…** optionally
+downloads a file that **Load scenario…** can restore after restarting the app.
 
 The planner uses integer indices at 10 MS/s (100 ns per sample), rounding
 arrival times and session duration upward to sample boundaries. It simulates
@@ -80,7 +81,9 @@ For API clients, use `/api/action`:
   preparation/session state, final validity, actual scheduled hardware start
   (`scheduled_unix`, at the leading sample) and the radio settings of the run.
 
-Changing duration, configuration or amplitude requires a new preparation.
+Changing duration or configuration requires a new preparation. For locally
+prepared scenarios, changing the configured amplitude also requires preparing
+again. Imported scenarios play their stored IQ amplitude unchanged.
 `summary.json` also includes the sample-index schedule (`preamble_sample` and
 PPDU sample length by frame UID). CAM timestamps stay frozen. In deterministic
 mode, transmitted PCAP/CSV times remain in the frozen content epoch plus the
@@ -89,6 +92,50 @@ scheduled RF time. These are planned times, not separately measured per-frame
 timestamps. Summary JSON and CSV are generated in memory; exports occur only
 when requested. The existing modem RX PCAP capture is independent of scenario
 storage.
+
+### Saving and loading scenarios (optional)
+
+1. Prepare a scenario and wait for **Scenario ready**.
+2. Click **Save scenario…** and keep the downloaded `.n80211s` file.
+3. In a later application session, click **Load scenario…** and select that file.
+4. Check that the identifier and duration match, configure the radio, and click
+   **Transmit scenario**. Do not prepare again to repeat the stored waveform.
+
+Saving and loading are available without a radio, including in demo mode, and
+are refused while the generator is running or preparing. Import restores the
+traffic configuration, frame records, counters, sample schedule and exact IQ;
+it never calls the encoder or regenerates CAMs. It does not start transmission.
+CAM timestamps remain frozen, as do the scrambler seeds and digital amplitude.
+For imported IQ, the modem's current `--amplitude` does not rescale the samples.
+RF frequency, gain, antennas and other hardware settings are not applied by the
+file: configure them for the experiment before starting the radio. Existing
+radio readiness and TX safeguards still apply.
+
+The file contains versioned JSON metadata, little-endian complex64 frame IQ,
+and a SHA-256 integrity checksum. Silence is represented by sample indices,
+not by a full-duration zero buffer. No pickle or executable objects are loaded.
+The server streams downloads directly from the prepared RAM buffers, without
+creating a server-side file. The browser writes the download only on request.
+Uploads are decoded directly into RAM, without a temporary file. The loader
+checks format/version, checksum and waveform identifier, duration/frame/RAM
+limits, FCS, IQ values, sample lengths, schedule bounds and overlaps. A failed
+import leaves the previously ready scenario intact. The per-scenario RAM
+budget still applies; replacing a ready scenario can temporarily retain both
+objects until validation finishes.
+
+A file created from PCAP replay includes its frozen frames and IQ, so the
+original PCAP is not needed to replay it. To generate a different scenario
+from that trace, upload the source PCAP again.
+
+API additions (same localhost host/token/origin checks as existing endpoints):
+
+- `GET /api/traffic/scenario` downloads the currently prepared/loaded scenario
+  with `Content-Disposition` and a filename based on its identifier.
+- `POST /api/traffic/scenario` accepts the binary file as the request body
+  (`Content-Type: application/octet-stream`, `X-Control-Token` required).
+  Success returns its scenario description; invalid files return HTTP 400.
+- `GET /api/traffic` reports `scenario_imported` and the restored configuration;
+  the existing `traffic_start` action with `mode: "deterministic"` replays it.
 
 ## Counters
 

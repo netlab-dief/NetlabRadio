@@ -1,4 +1,4 @@
-"""RAM-only, sample-indexed 802.11p scenarios. No radio or file I/O here."""
+"""Sample-indexed 802.11p scenarios, prepared and played entirely in RAM."""
 from __future__ import annotations
 
 import copy
@@ -143,11 +143,18 @@ def prepare(config, trace, duration, amplitude, phy, max_frames, cancel=None,
     gen.generate_until(total * 100 - 1)
     gen.flush('not_sent')
     used = check()
+    digest = content_digest(gen, entries, total, amplitude, cancel)
+    return Scenario(gen, tuple(entries), total, amplitude, used, digest)
+
+
+def content_digest(gen, entries, total, amplitude, cancel=None):
+    """Stable identifier shared by preparation and archive verification."""
     digest = hashlib.sha256(json.dumps(dict(config=gen.cfg, epoch=gen.epoch,
         samples=total, amplitude=amplitude, format='cf32-v1', rate=RATE),
         sort_keys=True, separators=(',', ':')).encode())
     for e in entries:
-        check()
+        if cancel is not None and cancel.is_set():
+            raise InterruptedError('Preparation cancelled')
         digest.update(f'{e.uid}:{e.offset}:{len(e.iq)};'.encode())
-        digest.update(memoryview(e.iq).cast('B'))
-    return Scenario(gen, tuple(entries), total, amplitude, used, digest.hexdigest())
+        digest.update(memoryview(e.iq.astype('<c8', copy=False)).cast('B'))
+    return digest.hexdigest()

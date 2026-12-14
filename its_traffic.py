@@ -424,7 +424,7 @@ def _number(value, name, low, high, integer=False):
     return float(value)
 
 
-def validate_config(config, trace=None):
+def validate_config(config, trace=None, *, frozen_trace=False):
     """Return a complete, validated copy of a traffic configuration."""
     if not isinstance(config, dict):
         raise ValueError('Configuration: JSON object expected')
@@ -529,7 +529,7 @@ def validate_config(config, trace=None):
             fixed_macs.add(raw)
             mac = format_mac(raw)
         clean['mac'] = mac
-        if g['message'] == 'pcap':
+        if g['message'] == 'pcap' and not frozen_trace:
             if trace is None:
                 raise ValueError(f'{label}: upload a PCAP file first')
             if not trace.select(source):
@@ -1166,6 +1166,7 @@ class TrafficController:
         self.live_inflight = 0
         self.run_id = 0
         self.scenario = None
+        self.scenario_imported = False
         self.mode = 'live'
         self.scenario_pending = False
         self.scenario_claimed = False
@@ -1182,6 +1183,7 @@ class TrafficController:
                 raise ValueError('Stop the generator before changing it')
             self.config = validate_config(config, self.trace)
             self.scenario = None
+            self.scenario_imported = False
 
     def load_trace(self, data, name='trace.pcap'):
         trace = Trace(data, name)
@@ -1190,10 +1192,46 @@ class TrafficController:
                 raise ValueError('Stop the generator before uploading a trace')
             self.trace = trace
             self.scenario = None
+            self.scenario_imported = False
             return trace.summary
 
     def running(self):
         return self.active or self.live_inflight > 0 or (self.thread is not None and self.thread.is_alive())
+
+    def scenario_archive(self):
+        import scenario_archive
+        with self.lock:
+            if self.running():
+                raise ValueError('Stop the generator before saving a scenario')
+            if self.scenario is None:
+                raise ValueError('Prepare or load a scenario first')
+            return scenario_archive.Archive(self.scenario)
+
+    def load_scenario(self, stream, size):
+        import scenario_archive
+        with self.cond:
+            if self.running():
+                raise ValueError('Stop the generator before loading a scenario')
+            # Decode into a separate object: a bad/truncated file cannot replace
+            # the previously prepared scenario. Nothing is armed by importing.
+            loaded = scenario_archive.load(stream, size,
+                max_duration=self.limits['max_duration_s'], max_frames=self.limits['max_frames'])
+            self.scenario = loaded
+            self.scenario_imported = True
+            self.config = loaded.template.cfg
+            self.trace = None
+            self.gen = None
+            self.mode = 'deterministic'
+            self.duration_s = loaded.duration
+            self.error = ''
+            self.state = 'ready'
+            self.scheduled_unix = self.scheduled_mono = None
+            self.run_valid = None
+            self.run_progress = 0.
+            self.run_radio = None
+            self.stop_event = threading.Event()
+            self.cond.notify_all()
+            return loaded.describe()
 
     def prepare(self, duration, amplitude=None):
         import deterministic_tx as dt
@@ -1205,7 +1243,9 @@ class TrafficController:
             amplitude = float(applied.get('amplitude', .15) if amplitude is None else amplitude)
             if not math.isfinite(amplitude) or not 0 < amplitude <= 1:
                 raise ValueError('Amplitude must be in (0, 1]')
+            validate_config(self.config, self.trace)
             self.scenario = None
+            self.scenario_imported = False
             self.gen = None
             self.error = ''
             self.scheduled_unix = self.scheduled_mono = None
@@ -1405,7 +1445,7 @@ class TrafficController:
                 if radio.get('settings_pending'):
                     raise ValueError('Wait until pending radio settings have been applied')
                 applied = radio.get('applied', {})
-                if applied.get('amplitude', .15) != self.scenario.amplitude:
+                if not self.scenario_imported and applied.get('amplitude', .15) != self.scenario.amplitude:
                     raise ValueError('Amplitude changed: prepare the scenario again')
                 self.stop_event = threading.Event()
                 self.mode = mode
@@ -1420,7 +1460,7 @@ class TrafficController:
                 self.scheduled_unix = self.scheduled_mono = None
                 self.run_valid = None
                 self.run_progress = 0.
-                self.run_radio = dict(applied)
+                self.run_radio = dict(applied, amplitude=self.scenario.amplitude)
                 self.rx_mark = self.rx_meter.totals()
                 self.scenario_pending = True
                 self.scenario_claimed = False
@@ -1428,6 +1468,7 @@ class TrafficController:
                 self.thread = threading.Thread(target=self._watch_scenario, daemon=True, name='scenario-session')
                 self.thread.start()
                 return
+            validate_config(self.config, self.trace)
             self.mode = 'live'
             self.scheduled_unix = self.scheduled_mono = None
             self.run_radio = None
@@ -1501,6 +1542,7 @@ class TrafficController:
                 summary['pending_confirmation'] = len(self.scenario.entries) if self.active and self.scenario else 0
             return {'state': self.state, 'running': self.running(), 'error': self.error,
                     'mode': self.mode, 'scenario': self.scenario.describe() if self.scenario else None,
+                    'scenario_imported': self.scenario_imported,
                     'run_valid': self.run_valid, 'scheduled_unix': self.scheduled_unix,
                     'run_radio': self.run_radio,
                     'config': self.config, 'duration_s': self.duration_s,
@@ -1541,6 +1583,7 @@ class TrafficController:
             if kind == 'summary.json':
                 body = {'state': self.state, 'duration_s': self.duration_s, 'config': self.config,
                         'mode': self.mode, 'scenario': self.scenario.describe() if self.scenario else None,
+                        'scenario_imported': self.scenario_imported,
                         'run_valid': self.run_valid, 'scheduled_unix': self.scheduled_unix,
                         'run_radio': self.run_radio,
                         'schedule': [{'uid': e.uid, 'preamble_sample': e.offset,

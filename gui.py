@@ -452,6 +452,19 @@ def make_server(control,port=0):
             if path.startswith('/api/traffic'):
                 try:
                     if path=='/api/traffic':return self.reply(200,control.traffic.snapshot())
+                    if path=='/api/traffic/scenario':
+                        archive=control.traffic.scenario_archive()
+                        self.send_response(200)
+                        self.send_header('Content-Type','application/octet-stream')
+                        self.send_header('Content-Length',str(archive.size))
+                        self.send_header('Content-Disposition',f'attachment; filename="scenario_{archive.scenario.digest[:12]}.n80211s"')
+                        self.send_header('Cache-Control','no-store')
+                        self.send_header('X-Content-Type-Options','nosniff')
+                        self.end_headers()
+                        try:
+                            for chunk in archive.chunks():self.wfile.write(chunk)
+                        except (BrokenPipeError,ConnectionResetError):pass
+                        return
                     if path=='/api/traffic/waterfall':
                         after=int(query.get('after',['0'])[0])
                         if not 0<=after<2**63:raise ValueError('Invalid cursor')
@@ -468,6 +481,15 @@ def make_server(control,port=0):
             if (not self.authorized_host() or self.headers.get('X-Control-Token')!=token or
                 self.headers.get('Origin',expected)!=expected):
                 return self.reply(403,{'error':'Unauthorized request'})
+            if self.path=='/api/traffic/scenario':
+                try:
+                    import scenario_archive
+                    length=int(self.headers.get('Content-Length','0'))
+                    if not 0<length<=scenario_archive.MAX_ARCHIVE:
+                        raise ValueError('Scenario file is empty or exceeds the archive size limit')
+                    loaded=control.traffic.load_scenario(self.rfile,length)
+                    return self.reply(200,{'ok':True,'scenario':loaded})
+                except (ValueError,TypeError) as exc:return self.reply(400,{'error':str(exc)})
             if self.path=='/api/traffic/trace':
                 try:
                     length=int(self.headers.get('Content-Length','0'))
