@@ -242,7 +242,9 @@ class Control(logging.Handler):
     def radio_state(self):
         with self.lock:
             return {'running':self.running,'ready':self.is_ready,'demo':self.demo,
-                    'mode':getattr(self.args,'mode','trx'),'applied':dict(self.actual)}
+                    'mode':getattr(self.args,'mode','trx'),
+                    'settings_pending':not self.commands.empty(),
+                    'applied':dict(self.actual,amplitude=getattr(self.args,'amplitude',.15))}
 
     def rx_spectrum(self):
         with self.lock:
@@ -304,7 +306,9 @@ class Control(logging.Handler):
 
     def configure(self,settings):
         values=validated(settings)
-        with self.lock:
+        with self.traffic.lock, self.lock:
+            if self.traffic.active and self.traffic.mode == 'deterministic':
+                raise ValueError('Stop the deterministic scenario before changing radio settings')
             self.config.update(values)
             if self.running:
                 # Full snapshots preserve simultaneous edits from distinct widgets.
@@ -448,6 +452,19 @@ def make_server(control,port=0):
             if path.startswith('/api/traffic'):
                 try:
                     if path=='/api/traffic':return self.reply(200,control.traffic.snapshot())
+                    if path=='/api/traffic/scenario':
+                        archive=control.traffic.scenario_archive()
+                        self.send_response(200)
+                        self.send_header('Content-Type','application/octet-stream')
+                        self.send_header('Content-Length',str(archive.size))
+                        self.send_header('Content-Disposition',f'attachment; filename="scenario_{archive.scenario.digest[:12]}.n80211s"')
+                        self.send_header('Cache-Control','no-store')
+                        self.send_header('X-Content-Type-Options','nosniff')
+                        self.end_headers()
+                        try:
+                            for chunk in archive.chunks():self.wfile.write(chunk)
+                        except (BrokenPipeError,ConnectionResetError):pass
+                        return
                     if path=='/api/traffic/waterfall':
                         after=int(query.get('after',['0'])[0])
                         if not 0<=after<2**63:raise ValueError('Invalid cursor')
@@ -464,6 +481,15 @@ def make_server(control,port=0):
             if (not self.authorized_host() or self.headers.get('X-Control-Token')!=token or
                 self.headers.get('Origin',expected)!=expected):
                 return self.reply(403,{'error':'Unauthorized request'})
+            if self.path=='/api/traffic/scenario':
+                try:
+                    import scenario_archive
+                    length=int(self.headers.get('Content-Length','0'))
+                    if not 0<length<=scenario_archive.MAX_ARCHIVE:
+                        raise ValueError('Scenario file is empty or exceeds the archive size limit')
+                    loaded=control.traffic.load_scenario(self.rfile,length)
+                    return self.reply(200,{'ok':True,'scenario':loaded})
+                except (ValueError,TypeError) as exc:return self.reply(400,{'error':str(exc)})
             if self.path=='/api/traffic/trace':
                 try:
                     length=int(self.headers.get('Content-Length','0'))
@@ -482,10 +508,15 @@ def make_server(control,port=0):
                 elif action=='start':control.start()
                 elif action=='stop':control.stop()
                 elif action=='traffic_configure':control.traffic.configure(body.get('settings'))
+                elif action=='traffic_prepare':
+                    options=body.get('settings') or {}
+                    if not isinstance(options,dict):raise ValueError('Invalid options')
+                    control.traffic.prepare(options.get('duration_s'))
+                elif action=='traffic_cancel_prepare':control.traffic.stop()
                 elif action=='traffic_start':
                     options=body.get('settings') or {}
                     if not isinstance(options,dict):raise ValueError('Invalid options')
-                    control.traffic.start(options.get('acknowledge'),options.get('duration_s'))
+                    control.traffic.start(options.get('acknowledge'),options.get('duration_s'),options.get('mode','live'))
                 elif action=='traffic_stop':control.traffic.stop()
                 else:raise ValueError('Azione sconosciuta')
                 self.reply(200,{'ok':True})

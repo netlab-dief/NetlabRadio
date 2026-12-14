@@ -458,6 +458,15 @@ transmission, sensitivity and interoperability with RSUs/OBUs have not been
 validated. An interoperability test must check both directions against an
 independent device, initially at encoding 0 and with low traffic.
 
+The Traffic Generator now defaults to **Repeatable IQ (RAM)**: prepare a
+scenario from the existing stations/profiles, then repeat its frozen IQ using
+one continuous, hardware-timed UHD burst. Playback stays in RAM; optional
+**Save scenario… / Load scenario…** preserve the exact IQ in a `.n80211s` file
+for later sessions. A bounded queue renders silence from sample indices. Failed/underflowed runs
+are invalidated. See [repeatable IQ mode](TRAFFIC_GENERATOR.md#repeatable-iq-mode)
+for memory limits, counters, API and the distinction between software tests
+and pending RF validation on a B200. Live per-frame TX remains available.
+
 CSMA/CA, CCA, ACK/SIFS, MAC retransmissions and DCC are not implemented; the
 supplied flowgraph did not implement these protocols either. This application
 is not equivalent to a kernel OCB Wi-Fi interface. HT/VHT/HE PHYs and LDPC are

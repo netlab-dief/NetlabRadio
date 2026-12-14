@@ -484,6 +484,44 @@ class HTTPTrafficTests(unittest.TestCase):
             self.post('/api/action', {'action': 'traffic_configure', 'settings': {'duration_s': 5}})
         self.assertEqual(ctx.exception.code, 400)
 
+    def test_prepare_ram_scenario_offline_and_invalidate(self):
+        self.post('/api/action', {'action': 'traffic_prepare', 'settings': {'duration_s': .1}})
+        self.control.traffic.thread.join(3)
+        state = json.loads(self.get('/api/traffic')[0])
+        self.assertEqual(state['state'], 'ready')
+        self.assertEqual(len(state['scenario']['id']), 64)
+        self.assertFalse(state['limits']['active'])
+        self.post('/api/action', {'action': 'traffic_cancel_prepare'})
+        self.post('/api/action', {'action': 'traffic_configure', 'settings': {}})
+        self.assertIsNone(json.loads(self.get('/api/traffic')[0])['scenario'])
+
+    def test_scenario_download_and_upload_restore_exact_id_without_radio(self):
+        self.post('/api/action', {'action': 'traffic_prepare', 'settings': {'duration_s': .1}})
+        self.control.traffic.thread.join(3)
+        original = self.control.traffic.scenario
+        data, headers = self.get('/api/traffic/scenario')
+        self.assertIn('.n80211s', headers['Content-Disposition'])
+        self.assertEqual(len(data), int(headers['Content-Length']))
+        self.post('/api/action', {'action': 'traffic_configure', 'settings': {'seed': 123}})
+        self.assertIsNone(self.control.traffic.scenario)
+        result = self.post('/api/traffic/scenario', data, 'application/octet-stream')
+        self.assertEqual(result['scenario']['id'], original.digest)
+        state = json.loads(self.get('/api/traffic')[0])
+        self.assertTrue(state['scenario_imported'])
+        self.assertEqual(state['state'], 'ready')
+        self.assertFalse(state['limits']['active'])
+        self.assertEqual(state['config'], original.template.cfg)
+        self.assertEqual(self.get('/api/traffic/scenario')[0], data)
+
+    def test_scenario_io_refuses_invalid_files_and_requires_request_token(self):
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self.get('/api/traffic/scenario')
+        self.assertEqual(ctx.exception.code, 400)
+        for raw, token, code in [(b'broken',None,400),(b'broken','wrong',403)]:
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                self.post('/api/traffic/scenario',raw,'application/octet-stream',token)
+            self.assertEqual(ctx.exception.code, code)
+
     def test_start_without_radio_and_cross_origin_requests_are_refused(self):
         for body, token, code in [({'action': 'traffic_start', 'settings': {
                                        'acknowledge': t.HW_ACK, 'duration_s': 1}}, None, 400),
