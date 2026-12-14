@@ -32,7 +32,7 @@ fi
 sdr_gui=1
 for sdr_arg in "$@"; do
     case "$sdr_arg" in
-        --no-gui|--self-test|--help|-h|--traffic-sim) sdr_gui=0 ;;
+        --no-gui|--self-test|--help|-h) sdr_gui=0 ;;
     esac
 done
 if [[ "$sdr_gui" == 1 ]]; then

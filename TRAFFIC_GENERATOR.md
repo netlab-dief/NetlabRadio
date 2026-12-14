@@ -1,43 +1,41 @@
 # IEEE 802.11p Traffic Generator
 
-A generator of realistic vehicular (ITS-G5 / IEEE 802.11p) traffic for
-controlled laboratory experiments. It produces complete 802.11p frames from
-many virtual ITS stations, schedules them with a simulated EDCA channel-access
-model, and records what was generated, scheduled, transmitted and measured.
-It reuses the existing PHY (`encode()`, `Receiver`), UHD transport
-(`Radio.transmit()`), PCAP writer and spectrum/waterfall code of this project.
+A generator of vehicular (ITS-G5 / IEEE 802.11p) traffic for laboratory
+experiments. Many virtual ITS stations produce complete 802.11p frames and the
+Ettus B200 transmits them: you configure the stations, start the generator and
+the radio sends their traffic for the chosen duration. It reuses the existing
+PHY (`encode()`), UHD transport (`Radio.transmit()`), PCAP writer and
+spectrum/waterfall code of this project.
 
-**Offline simulation is the default.** Nothing is transmitted unless the
-radio is running and a bounded hardware session is explicitly armed in the
-GUI with the confirmation checkbox (see
-[Hardware transmission](#hardware-transmission-isolated-rf-lab-only)).
+Transmission is meant for a **closed, attenuated RF path** (cables and fixed
+attenuators, or a shielded enclosure) towards a device under test, and is
+bounded by the safeguards described in [Safeguards](#safeguards).
 
 The generator contains no Decentralized Congestion Control (DCC) logic:
 no DCC state machine, no adaptive rates, powers or gating, and the SHB
 media-dependent octets reserved for DCC are always zero. CAM generation uses
 `T_GenCamDcc = T_GenCamMin = 100 ms` permanently.
 
-Files: `its_traffic.py` (engine), the **IEEE 802.11p Traffic Generator** tab
-in `gui.html`, endpoints in `gui.py`, a TX worker and CLI options in
-`ieee80211p_native.py`, tests in `tests/test_traffic.py`.
+Files: `its_traffic.py` (stations, frames, queue, controller), the
+**IEEE 802.11p Traffic Generator** tab in `gui.html`, endpoints in `gui.py`,
+the generator TX thread and limits in `ieee80211p_native.py`, tests in
+`tests/test_traffic.py`.
 
-## Four quantities that are never mixed
+## Counters
 
-| Counter | Meaning | Available |
-|---|---|---|
-| **Generated** | Frames produced by a station's traffic process (application/facility message wrapped in BTP, GeoNetworking, LLC/SNAP and an 802.11 MAC header) | Always |
-| **Scheduled** | Generated frames given a transmission start time by the EDCA simulator. Includes frames involved in simulated collisions. Excludes queue drops and frames still queued at the end | Always |
-| **Transmitted** | Bursts submitted to UHD and confirmed by `BURST_ACK` (the same success criterion as the existing UDP TX path) | Hardware sessions only |
-| **Measured RF occupancy** | Fraction of 8 µs windows of *received* IQ samples above an energy threshold | Whenever the radio RX path delivers samples |
+| Counter | Meaning |
+|---|---|
+| **Generated** | Frames produced by the stations' traffic processes (message wrapped in BTP, GeoNetworking, LLC/SNAP and an 802.11 MAC header) |
+| **Transmitted** | Bursts submitted to UHD and confirmed by `BURST_ACK` (the same success criterion as the existing UDP TX path) |
+| **Dropped** | Split into: *queue full* (the station already had `queue_limit` frames waiting), *expired* (waited longer than the maximum wait), *refused* (a safeguard stopped the burst at the last check), *not sent* (still queued when the session ended) |
+| **Measured RF occupancy** | Fraction of 8 µs windows of *received* IQ samples above an energy threshold, when the radio RX path delivers samples (`trx` mode) |
 
-In addition the tab shows two *estimates*: the **simulated channel busy
-ratio** (union of simulated transmission intervals divided by elapsed time)
-and the **offered load** (sum of airtime of all generated frames divided by
-elapsed time; it may exceed 100 %). During a real-time simulation it also
-shows the energy-detected occupancy of the **synthetic baseband** used for
-the spectrum display; this is a consistency check of the detector, not an RF
-measurement. In the `--gui-demo` mode, the "measured" value comes from the
-demo's software loopback and is labelled as such.
+Generated = transmitted + dropped + still queued, per station and in total.
+The tab also shows the **transmitted airtime ratio** (PPDU durations of the
+transmitted bursts divided by elapsed time) and the **generated load** (the
+same for every generated frame; it may exceed 100 %). For each transmitted
+frame the delay from generation to submission to UHD is recorded. In
+`--gui-demo` mode the generator cannot start (there is no radio).
 
 ## Virtual ITS stations
 
@@ -49,12 +47,11 @@ Station *i* (counting across all groups) receives:
   have a fixed MAC (used for trace replay);
 - Station ID `station_id_base + i` (default base 1000), used in the CAM
   `ItsPduHeader` and implied by the GeoNetworking address;
-- its own 802.11 sequence counter, EDCA state, queue and statistics;
+- its own 802.11 sequence counter, transmit queue and statistics;
 - two independent pseudo-random streams derived from the seed and the index:
-  one for the traffic process (timing, mobility, payload), one for the MAC
-  (backoff, scrambler seed). A station's generation times therefore do not
-  depend on how many other stations exist or on channel contention
-  (verified by a test).
+  one for the traffic process (timing, mobility, payload), one for the PHY
+  (scrambler seed). A station's generation times therefore do not depend on
+  how many other stations exist (verified by a test).
 
 Per-group parameters:
 
@@ -65,14 +62,11 @@ Per-group parameters:
 | Rate (Hz), jitter | For `periodic`, `jitter` (± fraction of the period, uniform) and `poisson` |
 | Size min/max | BTP payload of `generic` messages, uniform 0..1448 bytes (MSDU ≤ 1500 bytes) |
 | PHY | The eight 802.11p rates at 10 MHz: 3, 4.5, 6, 9, 12, 18, 24, 27 Mbit/s (default 6 Mbit/s, QPSK 1/2) |
-| AC | `AC_VO`, `AC_VI`, `AC_BE` (default), `AC_BK` |
+| AC | `AC_VO`, `AC_VI`, `AC_BE` (default), `AC_BK`: sets the QoS user priority and GN traffic class, and the order in which waiting frames leave (see below) |
 | ITS-S type | CDD StationType: 5 passenger car (default), 15 roadside unit, etc. |
 | Speed | Mean speed of the synthetic vehicle kinematics, m/s |
 | BTP port | 0 = automatic: 2001 for CAMs, 65000 (arbitrary, non-ETSI test port) for generic payloads |
 | Trace source | `all` or a source MAC selecting frames of the uploaded trace |
-
-Each station has one EDCA function (one access category). Internal
-contention between several ACs of the same station is not modelled.
 
 ## Frame format
 
@@ -121,55 +115,47 @@ types, multi-hop GeoNetworking, location tables or beaconing.
 - **`poisson`** — exponential inter-arrival times (randomised traffic).
 - **`trace`** — replays the timestamps of the uploaded capture (see below).
 
-### Workloads (offline simulation)
+## Transmission order
 
-Static, step and ramp workloads apply to real-time and batch simulation; a
-hardware session accepts only a static workload. The level acts on either:
+A frame is handed to the radio at the instant it is generated. The radio
+sends one burst at a time, so while it is busy new frames wait. Among waiting
+frames the highest access category leaves first (`AC_VO`, then `AC_VI`,
+`AC_BE`, `AC_BK`), and within one access category the oldest frame first.
+A frame that has waited longer than **Attesa max in coda** (`max_wait_ms`,
+default 100 ms) is dropped as *expired* instead of being sent late; each
+station holds at most `queue_limit` waiting frames (default 32).
 
-- **rate** — a multiplier (0..10) of the rate of `periodic`, `jitter` and
-  `poisson` stations (ETSI CAM triggering is governed by dynamics and is not
-  scaled); with a level of 0 the process is idle and re-evaluated every 100 ms;
-- **stations** — the fraction (0..1) of stations, in index order, that
-  generate traffic.
+This is a priority queue in front of one transmitter, not 802.11 EDCA: there
+are no AIFS, contention windows or backoff, no carrier sensing and no
+collisions between virtual stations.
 
-Step workloads are lists of `time_s:level` pairs; ramps go linearly from a
-start to an end level over a given time and then stay at the end level.
+The modem's generator TX thread takes the next frame, re-checks the
+safeguards, encodes it with `encode()` (the station's scrambler seed,
+`--amplitude`) and calls `Radio.transmit()` under the existing TX lock, so
+UDP-sourced traffic still works and is serialized with it. The modem footer
+reports generator bursts (`TX generatore`) separately from UDP-sourced `TX`.
+How many bursts per second the host sustains depends on frame length, USB
+and the per-burst `BURST_ACK` wait; watch *expired* and the delay figures
+when you raise the load.
 
-## EDCA channel-access simulation
+### Workloads
 
-A discrete-event simulator with integer-nanosecond time and 802.11p
-(10 MHz) timing: slot 13 µs, SIFS 32 µs, AIFS = SIFS + AIFSN × slot, PPDU
-duration 40 µs + 8 µs × ⌈(22 + 8 × length)/N_DBPS⌉ (equal to the length of the
-waveform produced by `encode()`, verified for all rates). Default
-`dot11OCBActivated` parameters:
+The workload changes the traffic during the session; times count from the
+start of the generator.
 
-| AC | AIFSN | CWmin | CWmax | AIFS |
-|---|---|---|---|---|
-| AC_VO | 2 | 3 | 7 | 58 µs |
-| AC_VI | 3 | 7 | 15 | 71 µs |
-| AC_BE | 6 | 15 | 1023 | 110 µs |
-| AC_BK | 9 | 15 | 1023 | 149 µs |
+- **Statico** — the configured traffic for the whole session.
+- **A gradini** — a list `time_s:level`; the level holds from each time.
+- **Rampa** — linear from a start to an end level over a given time, then
+  constant.
 
-Procedure: a frame arriving at an empty queue while the medium has been idle
-for at least AIFS with a zero backoff counter is transmitted immediately;
-if the medium is busy a backoff is drawn from [0, CW]; counters decrement per
-idle slot after AIFS and freeze while the medium is busy; after every
-transmission the station draws a post-transmission backoff. Broadcast frames
-have no ACK and no retransmission, so CW always stays at CWmin (and CWmax is
-never reached). Transmissions starting within 8 µs of each other (an
-approximation of aCCATime) collide; all frames involved are marked collided.
-Optionally (default on) stations that did not take part in a collision defer
-EIFS − DIFS = SIFS + ACK time at 3 Mbit/s (120 µs) extra. Per-station FIFO
-queues have a configurable limit (default 32); arrivals at a full queue are
-dropped.
-
-Under saturation, broadcast with a fixed CWmin leads to high collision
-ratios; this is expected behaviour of the 802.11p broadcast access, not an
-artefact of the generator.
+The level acts either as a **rate multiplier** (0..10) for the `periodic`,
+`jitter` and `poisson` models (ETSI CAMs follow their dynamics and are not
+scaled), or as the **fraction of active stations** (0..1, stations taken in
+index order).
 
 ## PCAP-based replay
 
-Upload a capture in the tab (or pass `--traffic-trace` on the command line).
+Upload a capture in the tab.
 Accepted: PCAP (µs or ns) and pcapng, link types Radiotap (127), IEEE 802.11
 (105) and Ethernet carrying GeoNetworking (EtherType 0x8947, optionally VLAN
 tagged). Only unprotected data frames with a payload are replayed; others are
@@ -193,60 +179,47 @@ MSDUs and relative timing (microsecond resolution).
 
 Open the **IEEE 802.11p Traffic Generator** tab (or the URL with `#traffic`).
 
-- **Stazioni virtuali** — global MAC prefix, Station ID base, seed, queue
-  limit, `T_CheckCamGen`, and the group table.
-- **Profilo di traffico e carico** — duration, workload type and target, EIFS,
-  synthetic noise and per-station level spread for the display.
+- **Banner** — grey `GENERATORE FERMO · nessuna trasmissione` when idle (with
+  the result of the last session); red `TRASMISSIONE IN CORSO dal B200` with
+  elapsed and total time while transmitting.
+- **Stazioni virtuali** — MAC prefix, Station ID base, seed, queue limit,
+  `T_CheckCamGen`, and the group table.
+- **Profilo di carico** — workload type, target and parameters.
 - **Replay PCAP** — upload, summary, *Crea stazioni dal trace*, speed, loop.
-- **Esecuzione** — *Avvia simulazione in tempo reale* (paced to the wall
-  clock, synthetic spectrum and waterfall), *Simulazione batch* (as fast as
-  possible, no IQ), *Ferma*; progress and state.
-- **Trasmissione hardware** — collapsed by default; see below.
-- **Statistiche** — the four counters above, aggregate generation rate
-  (last second and mean), collision ratio, queue drops, simulated busy ratio,
-  offered load, synthetic and measured occupancy, EDCA parameters; plots of
-  generation/scheduling/collision rates and of busy ratio/offered load/
-  workload level over time.
-- **Spettro e waterfall** — source *automatic* (synthetic in simulation,
-  received IQ in hardware sessions), *synthetic baseband* or *IQ received by
-  the B200*. The synthetic baseband sums representative waveforms of the
-  scheduled frames (one per length and rate, produced by `encode()`), with a
-  random per-station level and phase and Gaussian noise; it is computed for
-  display only and never transmitted. The FFT, levels and waterfall encoding
-  are those of the modem tab (dBFS/bin, not calibrated).
-- **Statistiche per stazione** — generated, scheduled, collided, dropped,
-  transmitted, generation rate, mean PSDU size, mean and 95th-percentile
-  access delay (generation to start of transmission), airtime.
-- **Esportazione** — PCAP of scheduled frames (time = simulated transmission
-  start; includes collided frames), generated frames (time = generation) and
-  transmitted bursts (host time when the burst was submitted); CSV of
-  stations, frames and the 100 ms time series; JSON summary. PCAPs use the
-  existing Radiotap writer (FCS present, 10 MHz half-rate channel flags) and
-  open in Wireshark. Export a PCAP after stopping the session.
+- **Trasmissione** — confirmation checkbox, duration, maximum wait in queue,
+  *Avvia generatore* (asks for a browser confirmation) and *Ferma*, progress
+  and the limits. When the generator cannot start, the reason is shown next to
+  the button (for example the radio not running, `rx` mode or `tx_gain` above
+  the limit).
+- **Statistiche** — generated, transmitted (with mean and maximum delay),
+  dropped (by cause), and channel occupancy (transmitted airtime, generated
+  load, measured RF occupancy); plots of generation/transmission/drop rates
+  and of airtime, measured occupancy, generated load and workload level.
+- **Spettro e waterfall** — the received IQ of the B200 with the same FFT
+  and colour scale as the modem tab (dBFS/bin, not calibrated). To see the
+  generated traffic here you need an RF path from TX to RX with suitable
+  attenuation; in `tx` mode there is no received signal.
+- **Statistiche per stazione** — generated, transmitted, dropped, queued,
+  generation and transmission rates, mean PSDU size, mean and 95th-percentile
+  delay from generation to transmission, transmitted airtime.
+- **Esportazione** — PCAP of transmitted bursts (host time of submission) and
+  of generated frames (time of generation, including dropped ones); CSV of
+  stations, frames (status, transmit time and delay) and the 100 ms time
+  series; JSON summary. PCAPs use the existing Radiotap writer (FCS present,
+  10 MHz half-rate channel flags) and open in Wireshark. Export a PCAP after
+  stopping the generator.
 
 The frame log keeps up to 200 000 frames per session (`log_limit`); beyond
-that, counters stay exact but exports are truncated and flagged.
-
-## Command-line offline simulation
-
-```sh
-./avvia.command --traffic-sim scenario.json --traffic-out results/
-./avvia.command --traffic-sim - --traffic-duration 30          # built-in defaults
-./avvia.command --traffic-sim replay.json --traffic-trace capture.pcapng
-```
-
-No radio is opened; `--freq` only sets the Radiotap channel in the PCAPs.
-Output: `summary.json`, `stations.csv`, `frames.csv`, `timeseries.csv`,
-`generated.pcap`, `scheduled.pcap`. A configuration contains any subset of
-these fields (omitted fields take the defaults shown):
+that, counters stay exact but exports are truncated and flagged. The
+configuration (`traffic_configure` action) accepts these fields:
 
 ```json
 {
-  "seed": 1, "duration_s": 60, "queue_limit": 32, "eifs_after_collision": true,
+  "seed": 1, "queue_limit": 32, "max_wait_ms": 100,
   "mac_prefix": "02:11:00", "station_id_base": 1000,
   "origin_lat": 45.0, "origin_lon": 10.0, "cam_check_ms": 100,
   "workload": {"kind": "ramp", "target": "rate", "steps": [[0, 1]],
-               "start": 0.2, "end": 2.0, "ramp_s": 60},
+               "start": 0.2, "end": 2.0, "ramp_s": 20},
   "trace_speed": 1.0, "trace_loop": true,
   "groups": [
     {"name": "cars", "count": 40, "message": "cam", "model": "etsi_cam",
@@ -259,53 +232,41 @@ these fields (omitted fields take the defaults shown):
 }
 ```
 
-The same seed and configuration reproduce the same frames, timings and
-statistics; batch and incremental (real-time) advancing produce identical
-schedules (tested).
+## Safeguards
 
-## Hardware transmission (isolated RF lab only)
+Never radiate: 5.9 GHz ITS spectrum is regulated and shared with
+safety-related services. Respect the maximum input power of the device under
+test and of any receiver on the path, including the B200's own RX port if you
+loop TX back.
 
-Hardware sessions exist to feed generated frames into a device under test
-over a **closed, attenuated RF path**: coaxial cables and fixed attenuators,
-or a shielded enclosure. Never radiate: 5.9 GHz ITS spectrum is regulated and
-shared with safety-related services. Respect the maximum input power of the
-device under test and of any receiver on the path, including the B200's own
-RX port if you loop TX back.
+All checks run in the server; those marked * are repeated by the TX thread
+before every burst.
 
-Safeguards, all enforced in the server and re-checked by the TX thread before
-every burst:
-
-1. No burst is sent until a session is armed in the tab (confirmation
+1. Nothing is sent until the generator is started in the tab (confirmation
    checkbox, browser confirmation, start button). `--traffic-no-hw-tx`
-   disables hardware sessions entirely; they are never available in
-   `--gui-demo`. `--traffic-hw-tx` is still accepted and has no effect.
+   disables the generator entirely; it is never available in `--gui-demo`.
+   `--traffic-hw-tx` is still accepted and has no effect.
 2. The radio must be running in `tx` or `trx` mode (modem tab), at exactly
-   10 MS/s.
-3. `tx_gain` must not exceed `--traffic-max-tx-gain` (default 0.5); raising
-   it during a session aborts the session.
+   10 MS/s\*.
+3. `tx_gain` must not exceed `--traffic-max-tx-gain` (default 0.5)\*; raising
+   it during a session stops the session.
 4. Explicit acknowledgement (checkbox plus browser confirmation; the API
    requires the string `ISOLATED-ATTENUATED-LAB`).
 5. Bounded duration ≤ `--traffic-max-duration` (default 30 s, hard cap
-   600 s), with a server-side deadline, and at most `--traffic-max-frames`
-   bursts (default 20 000).
-6. Static workload only.
-7. If the radio stops or a UHD error occurs, the session aborts; queued
-   bursts are counted as not sent.
+   600 s), with a deadline\*, and at most `--traffic-max-frames` bursts per
+   session (default 20 000)\*.
+6. If the radio stops or a UHD error occurs, the session stops; frames still
+   queued are counted as not sent.
 
 ```sh
 ./avvia.command --mode trx --tx-gain 0.3 --traffic-max-duration 20
 ```
 
-The scheduler runs up to 100 ms ahead of the wall clock and hands frames to
-the modem's TX thread, which waits until each frame is due, encodes it with
-`encode()` (the station's scrambler seed, `--amplitude`) and calls the
-existing `Radio.transmit()` under the existing TX lock (UDP-sourced traffic
-still works and is serialized with it). Bursts later than the configured
-maximum (default 50 ms) are not sent and are counted as late. Frames in a
-simulated collision are skipped by default or, if selected, sent one after
-the other. Lateness relative to the scheduled start is recorded per burst.
-The modem footer reports generator bursts (`TX generatore`) separately from
-UDP-sourced `TX`.
+Suggested procedure: connect the B200 TX port to the device under test
+through attenuators; start the radio in the modem tab (`trx` to also watch the
+spectrum, with an attenuated loop to RX); configure stations; tick the
+confirmation; start for a short duration (10 s); check that *transmitted*
+follows *generated* and that delays are low; export the transmitted PCAP.
 
 ## Limitations
 
@@ -317,27 +278,20 @@ be considered when interpreting results:
   independent carrier frequency offsets, clock drifts, transmit powers,
   positions or antenna patterns. A receiver sees a single transmitter with
   many MAC addresses.
-- **Simultaneous transmissions.** The radio sends one burst at a time.
-  Overlapping transmissions exist only in the simulator; in hardware they are
-  omitted or serialized. Hardware traffic therefore never contains real
-  collisions, and at high load the serialized burst rate is bounded by USB,
-  host scheduling and the per-burst `BURST_ACK` wait. Compare *scheduled*
-  with *transmitted*.
-- **Collisions.** Modelled as a binary event within an 8 µs window, without
-  capture effect, partial overlap, SINR or PHY reception. A simulated
-  collision does not say whether a real receiver would decode one of the
-  frames.
-- **Propagation.** None: no path loss, shadowing, fading, Doppler or delay.
-  The per-station levels of the synthetic spectrum are cosmetic.
-- **Channel sensing.** Carrier sensing is ideal and internal to the
-  simulator: every station hears every other instantly. The real radio does
-  not perform CCA before transmitting and does not react to other devices on
-  the channel; external traffic does not influence the schedule.
-- **Hidden and exposed terminals.** Not representable: there is a single
-  collision domain.
-- **Timing.** In hardware, timing is host-driven (no timed UHD bursts);
-  jitter of milliseconds is possible. In simulation, time is exact but EDCA
-  is simplified (one AC per station, no TXOP, no internal collisions).
+- **No simultaneous transmissions, no collisions.** Bursts leave one at a
+  time. Two stations that generate at the same instant are sent one after the
+  other; the traffic never contains real collisions between virtual
+  stations.
+- **No channel access.** No CCA, AIFS or backoff: the radio does not listen
+  before transmitting and does not defer to other devices on the channel.
+  The access-category order only sorts frames waiting in the generator.
+- **Propagation.** None: no path loss, shadowing, fading, Doppler or delay;
+  geometry exists only in the CAM content.
+- **Hidden and exposed terminals.** Not representable with one transmitter.
+- **Timing.** Host-driven (no timed UHD bursts): generation follows the host
+  clock and each burst waits for `BURST_ACK`, so delays of a few milliseconds
+  are normal; they are recorded for every frame. The maximum sustained burst
+  rate depends on frame length, USB and host load.
 - **Measurement.** Measured occupancy is uncalibrated energy detection on
   whatever the RX path delivers (including other signals and the B200's own
   leakage); it depends on gain and on the noise-floor estimate (minimum of

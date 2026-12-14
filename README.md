@@ -7,29 +7,28 @@ attempts to install it once.
 
 ## IEEE 802.11p Traffic Generator
 
-The GUI has a second tab, **IEEE 802.11p Traffic Generator**, that emulates
-vehicular network traffic from up to 512 virtual ITS stations, each with its
-own MAC address and Station ID. It builds valid 802.11p frames (QoS Data in
-OCB mode, LLC/SNAP, GeoNetworking single-hop broadcast, BTP-B and synthetic
-CAMs or opaque payloads), replays PCAP/pcapng traces, and schedules frames
-with a simulated EDCA channel-access model (access categories, AIFS, random
-backoff, collisions). Periodic, randomized (Poisson/jitter), ETSI CAM
+The GUI has a second tab, **IEEE 802.11p Traffic Generator**, that
+transmits vehicular network traffic from up to 512 virtual ITS stations
+through the B200, each station with its own MAC address and Station ID. It
+builds valid 802.11p frames (QoS Data in OCB mode, LLC/SNAP, GeoNetworking
+single-hop broadcast, BTP-B and synthetic CAMs or opaque payloads) and
+replays PCAP/pcapng traces. Periodic, randomized (Poisson/jitter), ETSI CAM
 triggering and trace-based models are available, with static, step and ramp
-workloads in offline simulation. The tab reports generated, scheduled and
-transmitted frames and measured RF occupancy separately, with per-station
-statistics, plots, spectrum/waterfall, PCAP and CSV export.
+workloads. Each frame is sent when it is generated; while the radio is busy,
+waiting frames leave in access-category order (AC_VO first). The tab reports
+generated, transmitted and dropped frames and measured RF occupancy
+separately, with per-station statistics, plots, RX spectrum/waterfall, PCAP
+and CSV export.
 
-It runs as an **offline simulation by default**. Hardware transmission is
-possible only for isolated, attenuated lab setups: each session is explicitly
-armed in the tab with a confirmation checkbox and is bounded in duration,
-frame count and TX gain (`--traffic-no-hw-tx` disables it entirely). One SDR is not equivalent to many
-independent radios. See [TRAFFIC_GENERATOR.md](TRAFFIC_GENERATOR.md) for
-the frame format, models, EDCA parameters, safeguards and limitations. It
-contains no DCC logic.
+Transmission is intended for isolated, attenuated lab setups: each session is
+started in the tab with a confirmation checkbox and is bounded in duration,
+frame count and TX gain (`--traffic-no-hw-tx` disables the generator). One
+SDR is not equivalent to many independent radios. See
+[TRAFFIC_GENERATOR.md](TRAFFIC_GENERATOR.md) for the frame format, models,
+transmission order, safeguards and limitations. It contains no DCC logic.
 
 ```sh
-./avvia.command --gui-demo                       # then open the Traffic Generator tab
-./avvia.command --traffic-sim - --traffic-duration 30 --traffic-out results/
+./avvia.command --mode trx --tx-gain 0.3       # then open the Traffic Generator tab
 ```
 
 ## Manual frequency and bandwidth controls

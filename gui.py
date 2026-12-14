@@ -226,14 +226,14 @@ class Control(logging.Handler):
         self.version=0
         self.demo=bool(args.gui_demo)
         self.signal_monitor=SignalMonitor(modem.np)
-        # Offline simulation by default; hardware bursts need explicit arming in the GUI
-        # (unless disabled with --traffic-no-hw-tx). Never available in demo mode.
+        # The generator transmits only when a session is armed in the GUI
+        # (disabled with --traffic-no-hw-tx). Never available in demo mode.
         self.traffic=its_traffic.TrafficController(
-            modem,lambda:SignalMonitor(modem.np),self.radio_state,self.rx_spectrum,self.waterfall,
-            hw_enabled=not getattr(args,'traffic_no_hw_tx',False) and not self.demo,
-            hw_max_duration=getattr(args,'traffic_max_duration',30.),
-            hw_max_tx_gain=getattr(args,'traffic_max_tx_gain',.5),
-            hw_max_frames=getattr(args,'traffic_max_frames',20000),
+            modem,self.radio_state,self.rx_spectrum,self.waterfall,
+            enabled=not getattr(args,'traffic_no_hw_tx',False) and not self.demo,
+            max_duration=getattr(args,'traffic_max_duration',30.),
+            max_tx_gain=getattr(args,'traffic_max_tx_gain',.5),
+            max_frames=getattr(args,'traffic_max_frames',20000),
             frequency=getattr(args,'freq',5860e6))
 
     def radio_state(self):
@@ -444,13 +444,11 @@ def make_server(control,port=0):
                 except ValueError as exc:return self.reply(400,{'error':str(exc)})
             if path.startswith('/api/traffic'):
                 try:
-                    source=query.get('source',['auto'])[0]
-                    if source not in ('auto','rx','synthetic'):raise ValueError('Sorgente non valida')
-                    if path=='/api/traffic':return self.reply(200,control.traffic.snapshot(source))
+                    if path=='/api/traffic':return self.reply(200,control.traffic.snapshot())
                     if path=='/api/traffic/waterfall':
                         after=int(query.get('after',['0'])[0])
                         if not 0<=after<2**63:raise ValueError('Cursore non valido')
-                        return self.reply(200,control.traffic.waterfall(after,'rx' if source=='rx' else 'synthetic'))
+                        return self.reply(200,control.traffic.waterfall(after))
                     if path=='/api/traffic/export':
                         kind=query.get('kind',[''])[0]
                         body,content_type=control.traffic.export(kind)
@@ -484,7 +482,7 @@ def make_server(control,port=0):
                 elif action=='traffic_start':
                     options=body.get('settings') or {}
                     if not isinstance(options,dict):raise ValueError('Opzioni non valide')
-                    control.traffic.start(options.get('mode'),options.get('acknowledge'),options.get('duration_s'))
+                    control.traffic.start(options.get('acknowledge'),options.get('duration_s'))
                 elif action=='traffic_stop':control.traffic.stop()
                 else:raise ValueError('Azione sconosciuta')
                 self.reply(200,{'ok':True})

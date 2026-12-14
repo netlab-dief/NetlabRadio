@@ -1,4 +1,4 @@
-"""IEEE 802.11p traffic generator: frames, traffic models, EDCA, replay, safeguards."""
+"""IEEE 802.11p traffic generator: frames, traffic models, priority queue, replay, safeguards."""
 import argparse
 import json
 from pathlib import Path
@@ -28,10 +28,12 @@ def config(groups, **extra):
     return t.validate_config(dict(groups=[dict(G, **g) for g in groups], **extra))
 
 
-def simulate(groups, seconds, **extra):
-    sim = t.Simulation(config(groups, duration_s=seconds, **extra), epoch=1.8e9)
-    sim.finish(int(seconds * 1e9))
-    return sim
+def generate(groups, seconds, trace=None, **extra):
+    """Traffic processes only, no radio: frames generated in [0, seconds)."""
+    gen = t.Generator(t.validate_config(dict(groups=[dict(G, **g) for g in groups], **extra), trace),
+                      trace, epoch=1.8e9)
+    gen.generate_until(int(seconds * 1e9) - 1)
+    return gen
 
 
 def radiotap_pcap(frames):
@@ -52,7 +54,7 @@ class FrameTests(unittest.TestCase):
                 self.assertEqual(t.airtime_ns(length, encoding), samples * 100)
 
     def test_generated_frames_decode_through_existing_receiver(self):
-        sim = simulate([{'count': 2}, {'count': 1, 'message': 'generic', 'model': 'periodic',
+        sim = generate([{'count': 2}, {'count': 1, 'message': 'generic', 'model': 'periodic',
                                        'rate_hz': 5, 'size_min': 700, 'size_max': 700, 'encoding': 7}], 2)
         frames = sim.log[:6] + [f for f in sim.log if len(f.psdu) > 700][:1]
         for frame in frames:
@@ -62,7 +64,7 @@ class FrameTests(unittest.TestCase):
             self.assertTrue(m.check_fcs(frame.psdu))
 
     def test_frame_layers_identity_and_no_dcc_fields(self):
-        sim = simulate([{'count': 3}], 1.5)
+        sim = generate([{'count': 3}], 1.5)
         frame = sim.log[0]
         station = sim.stations[frame.station]
         psdu = frame.psdu
@@ -82,7 +84,7 @@ class FrameTests(unittest.TestCase):
         self.assertEqual(struct.unpack('>I', body[54:58])[0], station.station_id)
 
     def test_station_mac_and_id_are_unique_and_locally_administered(self):
-        sim = t.Simulation(config([{'count': 300}, {'count': 200, 'model': 'periodic'}]))
+        sim = t.Generator(config([{'count': 300}, {'count': 200, 'model': 'periodic'}]))
         macs = [s.mac for s in sim.stations]
         self.assertEqual(len(set(macs)), 500)
         self.assertEqual(len({s.station_id for s in sim.stations}), 500)
@@ -90,13 +92,13 @@ class FrameTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which('tshark'), 'tshark not installed')
     def test_wireshark_decodes_every_frame_without_warnings(self):
-        sim = simulate([{'count': 8}, {'count': 2, 'station_type': 15, 'model': 'periodic', 'rate_hz': 2,
+        sim = generate([{'count': 8}, {'count': 2, 'station_type': 15, 'model': 'periodic', 'rate_hz': 2,
                                        'speed_mps': 0},
                         {'count': 2, 'message': 'generic', 'model': 'poisson', 'rate_hz': 20,
                          'size_min': 0, 'size_max': 1448}], 6)
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'x.pcap'
-            path.write_bytes(t.pcap_bytes(sim, m, 'scheduled'))
+            path.write_bytes(t.pcap_bytes(sim, m, 'generated'))
             problems = subprocess.run(['tshark', '-r', str(path), '-Y',
                                        '_ws.malformed || _ws.expert.severity >= warning'],
                                       capture_output=True, text=True, check=True).stdout
@@ -104,7 +106,7 @@ class FrameTests(unittest.TestCase):
             fields = subprocess.run(['tshark', '-r', str(path), '-T', 'fields', '-e', 'wlan.fcs.status',
                                      '-e', 'btpb.dstport', '-e', 'its.stationId'],
                                     capture_output=True, text=True, check=True).stdout.splitlines()
-        self.assertEqual(len(fields), sim.totals['scheduled'])
+        self.assertEqual(len(fields), sim.totals['generated'])
         cams = [f.split('\t') for f in fields if '\t2001\t' in f]
         self.assertTrue(cams)
         self.assertTrue(all(c[0] == '2' for c in (f.split('\t') for f in fields)))
@@ -114,7 +116,7 @@ class FrameTests(unittest.TestCase):
 
 class TrafficModelTests(unittest.TestCase):
     def test_periodic_and_poisson_rates(self):
-        sim = simulate([{'count': 4, 'model': 'periodic', 'rate_hz': 10, 'message': 'generic'},
+        sim = generate([{'count': 4, 'model': 'periodic', 'rate_hz': 10, 'message': 'generic'},
                         {'count': 4, 'model': 'poisson', 'rate_hz': 10, 'message': 'generic'}], 60)
         rows = sim.station_rows()
         for row in rows[:4]:
@@ -123,15 +125,15 @@ class TrafficModelTests(unittest.TestCase):
         self.assertLess(abs(poisson - 2400), 5 * 2400 ** .5)
 
     def test_station_processes_are_independent_of_other_stations(self):
-        a = simulate([{'count': 2, 'model': 'poisson', 'message': 'generic'}], 5)
-        b = simulate([{'count': 2, 'model': 'poisson', 'message': 'generic'},
+        a = generate([{'count': 2, 'model': 'poisson', 'message': 'generic'}], 5)
+        b = generate([{'count': 2, 'model': 'poisson', 'message': 'generic'},
                       {'count': 20, 'model': 'poisson', 'rate_hz': 50, 'message': 'generic'}], 5)
         times = lambda sim, i: [f.gen_ns for f in sim.log if f.station == i]
         self.assertEqual(times(a, 0), times(b, 0))
         self.assertEqual(times(a, 1), times(b, 1))
 
     def test_etsi_cam_generation_intervals(self):
-        sim = simulate([{'count': 10, 'speed_mps': 14}, {'count': 2, 'station_type': 15, 'speed_mps': 0}], 30)
+        sim = generate([{'count': 10, 'speed_mps': 14}, {'count': 2, 'station_type': 15, 'speed_mps': 0}], 30)
         for s in sim.stations:
             gen = [f.gen_ns for f in sim.log if f.station == s.idx]
             gaps = np.diff(gen) / 1e6
@@ -143,7 +145,7 @@ class TrafficModelTests(unittest.TestCase):
         self.assertTrue(all(1.5 < rate <= 10 for rate in moving))
 
     def test_cam_low_frequency_container_every_500_ms(self):
-        sim = simulate([{'count': 1, 'model': 'periodic', 'rate_hz': 10}], 3)
+        sim = generate([{'count': 1, 'model': 'periodic', 'rate_hz': 10}], 3)
         sizes = [len(f.psdu) for f in sim.log]
         self.assertEqual(len(sizes), 30)
         large = [i for i, size in enumerate(sizes) if size > min(sizes)]
@@ -159,85 +161,56 @@ class TrafficModelTests(unittest.TestCase):
         self.assertEqual(r.active(5e9), 4)
 
     def test_step_workload_scales_generation(self):
-        sim = simulate([{'count': 20, 'model': 'periodic', 'rate_hz': 10, 'message': 'generic'}], 20,
+        sim = generate([{'count': 20, 'model': 'periodic', 'rate_hz': 10, 'message': 'generic'}], 20,
                        workload={'kind': 'step', 'target': 'rate', 'steps': [[0, 1], [10, 3]]})
         rows = sim.series_rows(2)
         self.assertAlmostEqual(rows[0]['generation_rate_hz'], 200, delta=4)
         self.assertAlmostEqual(rows[1]['generation_rate_hz'], 600, delta=25)
 
 
-class EdcaTests(unittest.TestCase):
-    def busy_periods(self, sim):
-        periods = {}
-        for f in sim.log:
-            if f.status == 'scheduled':
-                periods.setdefault(f.tx_start_ns // 1, []).append(f)
-        return periods
+class QueueTests(unittest.TestCase):
+    def test_access_category_priority_then_generation_order(self):
+        gen = generate([{'count': 2, 'message': 'generic', 'model': 'periodic', 'rate_hz': 20, 'ac': ac}
+                        for ac in ('AC_BK', 'AC_BE', 'AC_VI', 'AC_VO')], 1)
+        out = []
+        while (frame := gen.pop_ready(gen.now, 10**12)) is not None:
+            out.append((t.AC_RANK[gen.stations[frame.station].ac], frame.gen_ns, frame.uid))
+        self.assertEqual(len(out), gen.totals['generated'])
+        self.assertEqual(out, sorted(out))
+        self.assertTrue(all(len(s.queue) == 0 for s in gen.stations))
 
-    def test_invariants_under_load(self):
-        sim = simulate([{'count': 60, 'model': 'poisson', 'rate_hz': 30, 'message': 'generic',
-                         'size_min': 200, 'size_max': 600, 'ac': ac} for ac in ('AC_VO', 'AC_BE')], 10)
-        frames = sorted((f for f in sim.log if f.status == 'scheduled'), key=lambda f: f.tx_start_ns)
-        self.assertGreater(sim.totals['collided'], 0)
-        busy_end, group_start = -1, None
-        union = 0
-        for f in frames:
-            self.assertGreaterEqual(f.tx_start_ns, f.gen_ns)
-            if group_start is not None and f.tx_start_ns < group_start + t.CCA_WINDOW_NS:
-                self.assertTrue(f.collided)
-                union += max(0, f.tx_end_ns - busy_end)
-                busy_end = max(busy_end, f.tx_end_ns)
-                continue
-            aifs = sim.stations[f.station].aifs_ns
-            self.assertGreaterEqual(f.tx_start_ns - busy_end, aifs if busy_end >= 0 else 0)
-            union += f.tx_end_ns - f.tx_start_ns
-            group_start, busy_end = f.tx_start_ns, f.tx_end_ns
-        self.assertEqual(union, sim.totals['busy_ns'])
-        self.assertEqual(sim.totals['generated'], sim.totals['scheduled'] + sim.totals['dropped_queue'] +
-                         sim.totals['unsent_at_end'])
+    def test_frames_waiting_longer_than_max_wait_expire(self):
+        gen = generate([{'count': 1, 'message': 'generic', 'model': 'periodic', 'rate_hz': 10}], 1)
+        n = gen.totals['generated']
+        frame = gen.pop_ready(gen.now, 250_000_000)
+        self.assertGreaterEqual(gen.now - frame.gen_ns, 0)
+        self.assertLessEqual(gen.now - frame.gen_ns, 250_000_000)
+        self.assertEqual(gen.totals['expired'], sum(1 for f in gen.log if gen.now - f.gen_ns > 250_000_000))
+        self.assertEqual(gen.station_rows()[0]['expired'], gen.totals['expired'])
+        gen.flush()
+        self.assertEqual(gen.totals['expired'] + gen.totals['not_sent'] + 1, n)
 
-    def test_idle_medium_gives_immediate_access(self):
-        sim = simulate([{'count': 1, 'model': 'periodic', 'rate_hz': 5, 'message': 'generic'}], 3)
-        self.assertTrue(all(f.tx_start_ns == f.gen_ns for f in sim.log))
-
-    def test_higher_priority_access_category_waits_less(self):
-        sim = simulate([{'count': 30, 'model': 'poisson', 'rate_hz': 40, 'message': 'generic',
-                         'size_min': 300, 'size_max': 300, 'ac': ac} for ac in ('AC_VO', 'AC_BK')], 10)
-        rows = sim.station_rows()
-        vo = np.mean([r['mean_access_delay_ms'] for r in rows[:30]])
-        bk = np.mean([r['mean_access_delay_ms'] for r in rows[30:]])
-        self.assertLess(vo, bk)
-
-    def test_queue_limit_drops(self):
-        sim = simulate([{'count': 60, 'model': 'periodic', 'rate_hz': 100, 'message': 'generic',
-                         'size_min': 1448, 'size_max': 1448, 'encoding': 0}], 2, queue_limit=2)
-        self.assertGreater(sim.totals['dropped_queue'], 0)
-        self.assertLessEqual(max(r['queued'] for r in sim.station_rows()), 2)
-
-    def test_incremental_advance_matches_batch(self):
-        groups = [{'count': 15, 'model': 'poisson', 'rate_hz': 30, 'message': 'generic'}, {'count': 10}]
-        batch = simulate(groups, 5)
-        paced = t.Simulation(config(groups, duration_s=5), epoch=1.8e9)
-        for step in range(1, 101):
-            paced.advance(step * 50_000_000)
-        paced.finish(5_000_000_000)
-        key = lambda sim: [(f.station, f.gen_ns, f.tx_start_ns, f.collided, f.psdu) for f in sim.log]
-        self.assertEqual(key(batch), key(paced))
+    def test_queue_limit_drops_and_counts_add_up(self):
+        gen = generate([{'count': 3, 'message': 'generic', 'model': 'periodic', 'rate_hz': 50}], 1, queue_limit=4)
+        self.assertEqual(gen.totals['dropped_queue'], gen.totals['generated'] - 12)
+        self.assertEqual(max(r['queued'] for r in gen.station_rows()), 4)
+        gen.flush()
+        summary = gen.summary()
+        self.assertEqual(summary['generated'], summary['dropped'] + summary['transmitted'])
+        self.assertEqual(sum(row['dropped'] for row in gen.series_rows()), summary['dropped'])
 
 
 class ReplayTests(unittest.TestCase):
     def test_pcap_roundtrip_and_trace_replay_preserves_timing_and_payloads(self):
-        sim = simulate([{'count': 3}], 4)
+        sim = generate([{'count': 3}], 4)
         data = t.pcap_bytes(sim, m, 'generated')
         frames, info = t.read_trace(data)
         self.assertEqual(len(frames), len(sim.log))
         self.assertEqual(frames[0].msdu, sim.log[0].psdu[26:-4])
         trace = t.Trace(data)
         mac = t.format_mac(sim.stations[1].mac)
-        replay_cfg = t.validate_config({'duration_s': 4, 'trace_loop': False, 'groups': [
-            dict(G, message='pcap', model='trace', trace_source=mac, mac=mac)]}, trace)
-        replay = t.Simulation(replay_cfg, trace, epoch=2e9)
-        replay.finish(4_000_000_000)
+        replay = generate([dict(message='pcap', model='trace', trace_source=mac, mac=mac)], 4, trace,
+                          trace_loop=False)
         original = [f for f in sim.log if f.station == 1]
         self.assertEqual([f.psdu[26:-4] for f in replay.log], [f.psdu[26:-4] for f in original])
         offsets = lambda fs: [round((f.gen_ns - fs[0].gen_ns) / 1e3) for f in fs]
@@ -247,10 +220,7 @@ class ReplayTests(unittest.TestCase):
     def test_trace_speed_and_loop(self):
         mpdus = [t.qos_data_mpdu(b'\x02' + bytes(5), i, 0, t.LLC_SNAP_GN + bytes(20)) for i in range(4)]
         trace = t.Trace(radiotap_pcap([(100 + .1 * i, mp) for i, mp in enumerate(mpdus)]))
-        cfg = t.validate_config({'trace_speed': 2., 'trace_loop': True, 'groups': [
-            dict(G, message='pcap', model='trace')]}, trace)
-        sim = t.Simulation(cfg, trace)
-        sim.finish(1_000_000_000)
+        sim = generate([dict(message='pcap', model='trace')], 1, trace, trace_speed=2., trace_loop=True)
         gaps = np.diff([f.gen_ns for f in sim.log]) / 1e6
         self.assertTrue(np.allclose(gaps, 50, atol=.01))
         self.assertGreaterEqual(len(sim.log), 20)
@@ -283,17 +253,24 @@ class ValidationTests(unittest.TestCase):
                {'workload': {'kind': 'step', 'steps': [[0, 1], [0, 2]]}},
                {'workload': {'kind': 'ramp', 'target': 'stations', 'end': 2}},
                {'unknown': 1}, {'groups': [dict(G, rate_hz=float('nan'))]},
-               {'groups': [dict(G, size_min=10, size_max=5)]}]
+               {'groups': [dict(G, size_min=10, size_max=5)]}, {'max_wait_ms': 0},
+               {'groups': [dict(G, ac='AC_XX')]}]
         for item in bad:
             with self.assertRaises(ValueError, msg=item):
                 t.validate_config(item)
 
-    def test_defaults_are_offline_and_valid(self):
+    def test_defaults_are_valid_and_need_a_running_radio(self):
         cfg = t.validate_config({})
         self.assertEqual(cfg['workload']['kind'], 'static')
-        controller = t.TrafficController(m, lambda: gui.SignalMonitor(np))
-        self.assertFalse(controller.hw_limits['enabled'])
-        self.assertIn('--traffic-no-hw-tx', controller.hardware_refusal())
+        self.assertNotIn('duration_s', cfg)
+        controller = t.TrafficController(m)
+        self.assertIn('Avviare prima la radio', controller.refusal())
+        with self.assertRaisesRegex(ValueError, 'radio'):
+            controller.start(t.HW_ACK, 1.)
+        self.assertIn('--traffic-no-hw-tx', t.TrafficController(m, enabled=False).refusal())
+        for removed in ('duration_s', 'eifs_after_collision', 'hw_collision_policy', 'synthetic_noise_dbfs'):
+            with self.assertRaises(ValueError):
+                t.validate_config({removed: 1})
 
 
 class OccupancyTests(unittest.TestCase):
@@ -304,16 +281,6 @@ class OccupancyTests(unittest.TestCase):
         meter = t.OccupancyMeter()
         meter.feed(iq.astype(np.complex64), 10e6, now=0)
         self.assertAlmostEqual(meter.snapshot(now=0)['occupancy'], .3, places=2)
-
-    def test_synthetic_baseband_matches_simulated_busy_time(self):
-        sim = simulate([{'count': 20, 'model': 'poisson', 'rate_hz': 20, 'message': 'generic',
-                         'size_min': 400, 'size_max': 400}], 2)
-        synth = t.Synthesizer(m, sim.cfg, sim.stations)
-        meter = t.OccupancyMeter()
-        frames = [f for f in sim.log if f.status == 'scheduled']
-        meter.feed(synth.render(frames, 0, 2_000_000_000), 10e6, now=0)
-        expected = sim.totals['busy_ns'] / 2e9
-        self.assertAlmostEqual(meter.snapshot(now=0)['occupancy'], expected, delta=.02)
 
 
 def hw_args(**extra):
@@ -330,14 +297,14 @@ def hw_args(**extra):
 
 
 class HardwareTests(unittest.TestCase):
-    def run_radio(self, a, body):
+    def run_radio(self, a, body, burst_s=.001):
         bursts = []
         class FakeRadio:
             def __init__(self, _):
                 self.rx = None
                 self.tx = True
             def transmit(self, iq):
-                time.sleep(.001)
+                time.sleep(burst_s)
                 bursts.append(np.asarray(iq).copy())
             def reconfigure(self, args, changed):
                 pass
@@ -364,38 +331,72 @@ class HardwareTests(unittest.TestCase):
         while c.traffic.running() and time.monotonic() < deadline:
             time.sleep(.02)
 
-    def test_armed_session_transmits_scheduled_frames_through_existing_phy(self):
+    def test_session_transmits_frames_at_generation_time_through_existing_phy(self):
         def body(c):
             with self.assertRaisesRegex(ValueError, 'Conferma'):
-                c.traffic.start('hardware', 'yes', 1)
+                c.traffic.start('yes', 1)
             with self.assertRaisesRegex(ValueError, 'Durata'):
-                c.traffic.start('hardware', t.HW_ACK, 60)
+                c.traffic.start(t.HW_ACK, 60)
             c.traffic.configure({'groups': [dict(G, count=3, model='periodic', rate_hz=10)]})
-            c.traffic.start('hardware', t.HW_ACK, 1.)
+            c.traffic.start(t.HW_ACK, 1.)
             self.wait(c)
         c, bursts = self.run_radio(hw_args(), body)
         s = c.traffic.snapshot()
-        sent = [f for f in c.traffic.sim.log if f.hw_status == 'transmitted']
+        sent = [f for f in c.traffic.gen.log if f.status == 'transmitted']
         self.assertEqual(s['state'], 'completed')
-        self.assertGreater(len(sent), 20)
+        self.assertGreaterEqual(len(sent), 27)
         self.assertEqual(len(bursts), len(sent))
-        self.assertEqual(s['hardware']['counts'].get('transmitted'), len(sent))
-        self.assertLessEqual(len(sent), s['summary']['scheduled'])
+        self.assertEqual(s['summary']['transmitted'], len(sent))
+        self.assertEqual(s['summary']['generated'], len(sent) + s['summary']['dropped'])
         decoded = m.Receiver().feed(np.r_[np.zeros(200), bursts[0], np.zeros(800)].astype(np.complex64), 1.)
         self.assertEqual(decoded[0].psdu, sent[0].psdu)
-        self.assertTrue(all(abs(f.hw_late_ms) < 60 for f in sent))
+        self.assertTrue(all(0 <= f.delay_ms < 50 for f in sent), max(f.delay_ms for f in sent))
         self.assertEqual(c.counters.get('traffic_tx'), len(sent))
         self.assertEqual(c.counters.get('tx'), 0)
+        pcap = c.traffic.export('transmitted.pcap')[0]
+        frames, _ = t.read_trace(pcap)
+        self.assertEqual([f.msdu for f in frames], [f.psdu[26:-4] for f in sorted(sent, key=lambda f: f.tx_unix)])
+        self.assertEqual(sum(r['transmitted'] for r in s['stations']), len(sent))
+
+    def test_busy_radio_serves_higher_access_category_first(self):
+        # 20 ms per burst: at most ~50 bursts/s for 20 VO + 60 BK frames/s offered.
+        def body(c):
+            c.traffic.configure({'max_wait_ms': 10000, 'queue_limit': 1024, 'groups': [
+                dict(G, count=3, message='generic', model='periodic', rate_hz=20, ac='AC_BK'),
+                dict(G, count=1, message='generic', model='periodic', rate_hz=20, ac='AC_VO')]})
+            c.traffic.start(t.HW_ACK, 2.)
+            self.wait(c)
+        c, bursts = self.run_radio(hw_args(), body, burst_s=.02)
+        rows = c.traffic.snapshot()['stations']
+        bk, vo = rows[:3], rows[3]
+        self.assertGreaterEqual(vo['transmitted'], vo['generated'] - 1)
+        self.assertLess(vo['max_delay_ms'], 60)
+        self.assertLess(sum(r['transmitted'] for r in bk), .8 * sum(r['generated'] for r in bk))
+        self.assertGreater(max(r['max_delay_ms'] for r in bk), 2 * vo['max_delay_ms'])
+
+    def test_step_workload_changes_the_transmitted_rate(self):
+        def body(c):
+            c.traffic.configure({'groups': [dict(G, count=10, message='generic', model='periodic', rate_hz=10)],
+                                 'workload': {'kind': 'step', 'target': 'rate', 'steps': [[0, 1], [1, 3]]}})
+            c.traffic.start(t.HW_ACK, 2.)
+            self.wait(c)
+        c, bursts = self.run_radio(hw_args(), body)
+        rows = c.traffic.gen.series_rows()
+        first = sum(r['transmitted'] for r in rows[:10])
+        second = sum(r['transmitted'] for r in rows[10:20])
+        self.assertAlmostEqual(first, 100, delta=8)
+        self.assertAlmostEqual(second, 300, delta=20)
+        self.assertEqual(c.traffic.snapshot()['state'], 'completed')
 
     def test_gain_above_limit_is_refused_before_and_during_a_session(self):
         def body(c):
             with self.assertRaisesRegex(ValueError, 'tx_gain'):
-                c.traffic.start('hardware', t.HW_ACK, 1.)
+                c.traffic.start(t.HW_ACK, 1.)
         self.run_radio(hw_args(tx_gain=.9), body)
 
         def during(c):
             c.traffic.configure({'groups': [dict(G, count=5, model='periodic', rate_hz=20)]})
-            c.traffic.start('hardware', t.HW_ACK, 3.)
+            c.traffic.start(t.HW_ACK, 3.)
             time.sleep(.4)
             c.configure({'tx_gain': .8})
             self.wait(c)
@@ -403,11 +404,20 @@ class HardwareTests(unittest.TestCase):
         s = c.traffic.snapshot()
         self.assertEqual(s['state'], 'error')
         self.assertIn('tx_gain', s['error'])
-        self.assertLess(len(bursts), s['summary']['scheduled'])
+        self.assertLess(len(bursts), s['summary']['generated'])
+        self.assertGreater(s['summary']['refused'], 0)
 
-    def test_radio_stop_aborts_session_and_unsent_bursts_are_reported(self):
+    def test_frame_cap_and_radio_stop_end_the_session(self):
+        def capped(c):
+            c.traffic.configure({'groups': [dict(G, count=5, message='generic', model='periodic', rate_hz=50)]})
+            c.traffic.start(t.HW_ACK, 3.)
+            self.wait(c)
+        c, bursts = self.run_radio(hw_args(traffic_max_frames=40), capped)
+        self.assertEqual(len(bursts), 40)
+        self.assertIn('numero massimo', c.traffic.snapshot()['error'])
+
         def body(c):
-            c.traffic.start('hardware', t.HW_ACK, 3.)
+            c.traffic.start(t.HW_ACK, 3.)
             time.sleep(.3)
             c.stop()
             self.wait(c)
@@ -415,18 +425,19 @@ class HardwareTests(unittest.TestCase):
         s = c.traffic.snapshot()
         self.assertEqual(s['state'], 'error')
         self.assertIn('Radio fermata', s['error'])
-        self.assertFalse(s['hardware']['active'])
+        self.assertFalse(s['limits']['active'])
+        self.assertLess(s['summary']['elapsed_s'], 1.5)
 
-    def test_hardware_requires_static_workload_and_cli_enable(self):
+    def test_rx_only_radio_demo_and_cli_disable_are_refused(self):
         def body(c):
-            c.traffic.configure({'workload': {'kind': 'ramp'}})
-            with self.assertRaisesRegex(ValueError, 'statico'):
-                c.traffic.start('hardware', t.HW_ACK, 1.)
-        self.run_radio(hw_args(), body)
+            self.assertIn('rx', c.traffic.refusal())
+            with self.assertRaises(ValueError):
+                c.traffic.start(t.HW_ACK, 1.)
+        self.run_radio(hw_args(mode='rx'), body)
         c = gui.Control(hw_args(traffic_no_hw_tx=True), m)
-        self.assertIn('--traffic-no-hw-tx', c.traffic.hardware_refusal(t.HW_ACK, 1.))
+        self.assertIn('--traffic-no-hw-tx', c.traffic.refusal(t.HW_ACK, 1.))
         demo = gui.Control(hw_args(gui_demo=True), m)
-        self.assertFalse(demo.traffic.hw_limits['enabled'])
+        self.assertFalse(demo.traffic.limits['enabled'])
 
 
 class HTTPTrafficTests(unittest.TestCase):
@@ -456,50 +467,33 @@ class HTTPTrafficTests(unittest.TestCase):
         with urllib.request.urlopen(self.url + path) as r:
             return r.read(), r.headers
 
-    def test_configure_batch_run_and_exports(self):
+    def test_configure_exports_and_trace_upload(self):
         with self.assertRaises(urllib.error.HTTPError) as ctx:
             self.get('/api/traffic/export?kind=stations.csv')
         self.assertEqual(ctx.exception.code, 400)
-        self.post('/api/action', {'action': 'traffic_configure', 'settings': {
-            'duration_s': 5, 'groups': [dict(G, count=4)]}})
-        self.post('/api/action', {'action': 'traffic_start', 'settings': {'mode': 'batch'}})
-        deadline = time.monotonic() + 5
-        while json.loads(self.get('/api/traffic')[0])['running'] and time.monotonic() < deadline:
-            time.sleep(.02)
+        self.post('/api/action', {'action': 'traffic_configure', 'settings': {'groups': [dict(G, count=4)]}})
         state = json.loads(self.get('/api/traffic')[0])
-        self.assertEqual(state['state'], 'completed')
-        self.assertEqual(len(state['stations']), 4)
-        body, headers = self.get('/api/traffic/export?kind=stations.csv')
-        self.assertTrue(body.startswith(b'index,group,mac,station_id'))
-        self.assertIn('attachment', headers['Content-Disposition'])
-        pcap, _ = self.get('/api/traffic/export?kind=scheduled.pcap')
-        self.assertEqual(len(t.read_trace(pcap)[0]), state['summary']['scheduled'])
+        self.assertEqual(state['config']['groups'][0]['count'], 4)
+        self.assertEqual(state['state'], 'idle')
+        self.assertIn('demo', state['limits']['refusal'])
+        self.assertEqual(json.loads(self.get('/api/traffic/waterfall?after=0')[0])['rows'], [])
+        pcap = t.pcap_bytes(generate([{'count': 2}], 2), m, 'generated')
         uploaded = self.post('/api/traffic/trace', pcap, 'application/octet-stream')
-        self.assertEqual(uploaded['trace']['frames'], state['summary']['scheduled'])
+        self.assertGreater(uploaded['trace']['frames'], 10)
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self.post('/api/action', {'action': 'traffic_configure', 'settings': {'duration_s': 5}})
+        self.assertEqual(ctx.exception.code, 400)
 
-    def test_hardware_and_cross_origin_requests_are_refused(self):
-        for body, token, code in [({'action': 'traffic_start', 'settings': {'mode': 'hardware',
-                                    'acknowledge': t.HW_ACK, 'duration_s': 1}}, None, 400),
-                                  ({'action': 'traffic_start', 'settings': {'mode': 'batch'}}, 'bad', 403)]:
+    def test_start_without_radio_and_cross_origin_requests_are_refused(self):
+        for body, token, code in [({'action': 'traffic_start', 'settings': {
+                                       'acknowledge': t.HW_ACK, 'duration_s': 1}}, None, 400),
+                                  ({'action': 'traffic_stop'}, 'bad', 403)]:
             with self.assertRaises(urllib.error.HTTPError) as ctx:
                 self.post('/api/action', body, token=token)
             self.assertEqual(ctx.exception.code, code)
         with self.assertRaises(urllib.error.HTTPError) as ctx:
             self.post('/api/traffic/trace', b'not a capture', 'application/octet-stream', 'bad')
         self.assertEqual(ctx.exception.code, 403)
-
-
-class HeadlessTests(unittest.TestCase):
-    def test_offline_batch_writes_results_without_radio(self):
-        with tempfile.TemporaryDirectory() as folder:
-            cfg = Path(folder) / 'c.json'
-            cfg.write_text(json.dumps({'groups': [dict(G, count=3)]}))
-            with patch.object(m, 'Radio', side_effect=AssertionError('radio opened')):
-                summary = t.run_headless(cfg, Path(folder) / 'out', m, duration=3)
-            names = sorted(p.name for p in (Path(folder) / 'out').iterdir())
-        self.assertEqual(names, ['frames.csv', 'generated.pcap', 'scheduled.pcap', 'stations.csv',
-                                 'summary.json', 'timeseries.csv'])
-        self.assertGreater(summary['generated'], 0)
 
 
 if __name__ == '__main__':

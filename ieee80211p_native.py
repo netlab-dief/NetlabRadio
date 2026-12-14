@@ -14,7 +14,6 @@ import ctypes as C
 import ctypes.util
 import dataclasses
 import functools
-import json
 import logging
 import math
 import os
@@ -58,14 +57,23 @@ SHORT_T = np.fft.ifft(SHORT_F) * (64 / np.sqrt(52))
 PREAMBLE = np.r_[np.tile(SHORT_T[:16], 10), LONG_T[-32:], LONG_T, LONG_T]
 
 
-def scramble(bits, seed):
-    out = np.empty(len(bits), dtype=np.uint8)
-    state = int(seed)
-    for i, bit in enumerate(bits):
+@functools.lru_cache(maxsize=128)
+def scrambler_sequence(seed):
+    """One 127-bit period of the x^7 + x^4 + 1 scrambler output for an initial state."""
+    out = np.empty(127, dtype=np.uint8)
+    state = seed & 127
+    for i in range(127):
         feedback = ((state >> 6) ^ (state >> 3)) & 1
-        out[i] = int(bit) ^ feedback
+        out[i] = feedback
         state = ((state << 1) & 126) | feedback
+    out.flags.writeable = False
     return out
+
+
+def scramble(bits, seed):
+    # The scrambler sequence does not depend on the data: XOR with its period.
+    bits = np.asarray(bits)
+    return bits.astype(np.uint8) ^ np.resize(scrambler_sequence(int(seed) & 127), len(bits))
 
 
 POLARITY = 1 - 2 * scramble(np.zeros(127, dtype=np.uint8), 127).astype(np.int8)
@@ -81,12 +89,16 @@ EXPECT1 = np.stack([PARITY[REG1 & 0o155], PARITY[REG1 & 0o117]], axis=1)
 
 
 def convolutional(bits):
-    state = 0
-    out = np.empty(2 * len(bits), dtype=np.uint8)
-    for i, bit in enumerate(bits):
-        state = ((state << 1) | int(bit)) & 127
-        out[2*i:2*i+2] = PARITY[state & 0o155], PARITY[state & 0o117]
-    return out
+    # Rate-1/2, K=7 encoder. The register holds bit i at weight 1 and bit i-k at
+    # weight 2**k; each output is the parity of the register under a mask.
+    n = len(bits)
+    padded = np.r_[np.zeros(6, dtype=np.uint8), np.asarray(bits).astype(np.uint8) & 1]
+    out = np.zeros((n, 2), dtype=np.uint8)
+    for column, mask in enumerate((0o155, 0o117)):
+        for k in range(7):
+            if mask >> k & 1:
+                out[:, column] ^= padded[6 - k:6 - k + n]
+    return out.ravel()
 
 
 def viterbi(soft, final_zero=False):
@@ -889,22 +901,22 @@ def run(args, control=None):
             traffic = getattr(control,'traffic',None) if control is not None else None
             if traffic is not None:
                 def traffic_tx_worker():
-                    # Bursts from the traffic generator: only while an armed hardware
-                    # session is active; limits are re-checked before every burst.
+                    # Bursts from the traffic generator: only while an armed session
+                    # is active; limits are re-checked before every burst.
                     while not stop.is_set():
-                        item = traffic.next_hw_burst(0.1)
-                        if item is None:
+                        frame = traffic.next_burst(0.1)
+                        if frame is None:
                             continue
                         with tx_lock:
-                            refusal = traffic.hw_check(args)
+                            refusal = traffic.check(args)
                             if refusal:
-                                traffic.hw_refused(item,refusal)
+                                traffic.refused(frame,refusal)
                                 continue
-                            iq = encode(item.psdu,item.encoding,item.seed,args.amplitude)
+                            iq = encode(frame.psdu,frame.encoding,frame.seed,args.amplitude)
                             started = time.time()
                             radio.transmit(iq)
                             counters["traffic_tx"] += 1
-                        traffic.hw_transmitted(item,started)
+                        traffic.transmitted(frame,started)
                 start(traffic_tx_worker)
         LOG.info("Mode %s, %.3f MHz, %.1f MS/s; Ctrl-C to stop",args.mode,args.freq/1e6,args.sample_rate/1e6)
         LOG.info("UDP TX %s:%d -> radio; radio -> UDP %s:%d; PCAP %s",args.tx_host,args.tx_port,args.rx_host,args.rx_port,args.pcap)
@@ -1052,16 +1064,12 @@ def main():
     p.add_argument("--save-bad-fcs",action='store_true',help='Also save reconstructed bad-FCS frames, marked in Radiotap; never forwarded over UDP')
     p.add_argument("--block-size",type=int,default=65536)
     p.add_argument("--queue-blocks",type=int,default=32)
-    t = p.add_argument_group("IEEE 802.11p traffic generator (offline simulation by default)")
-    t.add_argument("--traffic-sim",metavar="CONFIG.json",help="Run an offline batch traffic simulation without a radio, then exit")
-    t.add_argument("--traffic-out",default="traffic_out",help="Output directory for --traffic-sim (PCAP, CSV, summary)")
-    t.add_argument("--traffic-trace",metavar="CAPTURE.pcap",help="PCAP/pcapng trace for pcap messages or trace replay with --traffic-sim")
-    t.add_argument("--traffic-duration",type=float,help="Override duration_s of --traffic-sim, seconds")
-    t.add_argument("--traffic-hw-tx",action="store_true",help="Accepted for compatibility: armed hardware sessions are allowed by default")
-    t.add_argument("--traffic-no-hw-tx",action="store_true",help="Disable hardware transmission of generated traffic entirely")
-    t.add_argument("--traffic-max-duration",type=float,default=30.,help="Maximum hardware traffic session in seconds (<=600)")
-    t.add_argument("--traffic-max-tx-gain",type=float,default=0.5,help="Highest normalized tx_gain allowed for hardware traffic")
-    t.add_argument("--traffic-max-frames",type=int,default=20000,help="Maximum bursts per hardware traffic session")
+    t = p.add_argument_group("IEEE 802.11p traffic generator (GUI tab; transmits only when armed)")
+    t.add_argument("--traffic-hw-tx",action="store_true",help="Accepted for compatibility; has no effect")
+    t.add_argument("--traffic-no-hw-tx",action="store_true",help="Disable the traffic generator entirely")
+    t.add_argument("--traffic-max-duration",type=float,default=30.,help="Maximum traffic generator session in seconds (<=600)")
+    t.add_argument("--traffic-max-tx-gain",type=float,default=0.5,help="Highest normalized tx_gain allowed for the traffic generator")
+    t.add_argument("--traffic-max-frames",type=int,default=20000,help="Maximum bursts per traffic generator session")
     args = p.parse_args()
     if not math.isfinite(args.freq) or not 70e6<=args.freq<=6e9:
         p.error('freq must be between 70e6 and 6e9 Hz')
@@ -1081,17 +1089,9 @@ def main():
             p.error("UDP port must be 1..65535")
     if not 0<args.traffic_max_duration<=600 or not 0<=args.traffic_max_tx_gain<=1 or args.traffic_max_frames<1:
         p.error("traffic-max-duration in (0,600], traffic-max-tx-gain in [0,1], traffic-max-frames >=1")
-    if args.traffic_duration is not None and not 0.1<=args.traffic_duration<=3600:
-        p.error("traffic-duration must be 0.1..3600 s")
     logging.basicConfig(level=logging.INFO,format="%(asctime)s %(levelname)s %(message)s")
     if args.self_test:
         self_test()
-    elif args.traffic_sim:
-        import its_traffic
-        summary = its_traffic.run_headless(None if args.traffic_sim=="-" else args.traffic_sim,args.traffic_out,
-                                           sys.modules[__name__],args.traffic_trace,args.traffic_duration,args.freq)
-        print(json.dumps(summary,indent=2))
-        print(f"Offline simulation only: no RF transmitted. Results in {Path(args.traffic_out).resolve()}")
     elif (args.gui or args.gui_demo) and not args.no_gui:
         from gui import launch
         launch(args,sys.modules[__name__])

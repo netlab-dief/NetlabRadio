@@ -145,17 +145,12 @@ Install library, utilities and images from a consistent UHD installation.
 
 ## Traffic generator
 
-The IEEE 802.11p Traffic Generator tab and the offline command line work the
-same way on Linux ([TRAFFIC_GENERATOR.md](TRAFFIC_GENERATOR.md)):
-
-```sh
-./start-linux.sh --traffic-sim - --traffic-duration 30 --traffic-out results/
-```
-
-`--traffic-sim` never opens the radio. Hardware sessions are armed in the tab
-with a confirmation checkbox and require an isolated, attenuated RF setup
-(`--traffic-no-hw-tx` disables them). The optional tshark
-test is skipped when Wireshark's `tshark` is not installed.
+The IEEE 802.11p Traffic Generator tab works the same way on Linux
+([TRAFFIC_GENERATOR.md](TRAFFIC_GENERATOR.md)): start the radio in `tx` or
+`trx` mode, then start the generator in the tab with the confirmation
+checkbox. It requires an isolated, attenuated RF setup
+(`--traffic-no-hw-tx` disables it). The optional tshark test is skipped when
+Wireshark's `tshark` is not installed.
 
 ## Tests and validation limits
 

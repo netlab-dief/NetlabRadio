@@ -1,6 +1,45 @@
 # Validation performed
 
+## Traffic generator transmits for real; simulation removed — December 14, 2026
+
+- The offline simulation is gone: no EDCA simulator, batch/real-time modes,
+  synthetic spectrum or `--traffic-sim`/`--traffic-out`/`--traffic-trace`/
+  `--traffic-duration`. Starting the generator transmits the stations'
+  traffic through the B200 under the existing safeguards; step and ramp
+  workloads are now allowed during transmission.
+- Full regression suite: **80 tests passed** (52 existing plus 28 in
+  `tests/test_traffic.py`), three consecutive runs. `--self-test` passes.
+- Encoder speed-up: `scramble()` and `convolutional()` in
+  `ieee80211p_native.py` were vectorized with NumPy (they were per-bit Python
+  loops). Output is bit-identical to the previous functions on 400 random
+  inputs (0..5000 bits, all seeds); `encode()` of a 282-byte PSDU went from
+  1.7 ms to 0.38 ms. The trigger: with the old encoder, in a session with
+  short idle gaps between bursts, each encode took 3–7 ms (macOS lowers the
+  CPU clock between bursts), which limited the generator to about 190
+  bursts/s in the test with a simulated radio.
+- Queue: waiting frames leave in AC order then generation order; frames
+  older than the maximum wait expire; queue limit enforced; generated =
+  transmitted + dropped after the session.
+- Simulated UHD radio through the real `run()` TX thread: frames sent at
+  generation time (delay < 50 ms with a 1 ms radio; 392/392 sent at 300
+  frames/s with a mean delay of 2.7 ms); bursts decode to the logged PSDUs;
+  `transmitted.pcap` matches the transmitted frames in transmit order; with a
+  20 ms radio, AC_VO is fully served while AC_BK accumulates delay; a step
+  workload changes the transmitted rate (≈100 then ≈300 frames/s); refusals
+  for gain, `rx` mode, demo, `--traffic-no-hw-tx`, wrong acknowledgement and
+  duration; gain raised during a session, the frame cap and stopping the
+  radio all end the session.
+- tshark 4.6.8 on frames generated without a radio (27 stations, 20 s):
+  2184 frames, no malformed packets or warnings, all FCS good, 1396 CAMs, 694
+  with a low-frequency container.
+- GUI: both scripts parse in JavaScriptCore, every element id referenced
+  exists, no duplicates. **The tab was not inspected in a browser and no
+  session with the real B200 was run for this update.**
+
 ## IEEE 802.11p Traffic Generator — December 10, 2026
+
+*Superseded by the December 14 entry: the offline simulation, EDCA model and
+`--traffic-sim` described here were removed.*
 
 - Full regression suite: **82 tests passed** (52 existing, unchanged, plus 30
   in `tests/test_traffic.py`), three consecutive runs, launcher environment

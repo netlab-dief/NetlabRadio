@@ -1,21 +1,22 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""IEEE 802.11p traffic generator: virtual ITS stations, EDCA model, replay.
+"""IEEE 802.11p traffic generator: virtual ITS stations transmitted by the B200.
 
 Standard library + NumPy. Frames are built here (802.11 QoS Data in OCB mode,
 LLC/SNAP, GeoNetworking single-hop broadcast, BTP-B, CAM in UPER); the OFDM
-waveform is produced by ieee80211p_native.encode, the existing PHY.
+waveform is produced by ieee80211p_native.encode and sent by Radio.transmit,
+the existing PHY and UHD path.
 
-Four quantities are kept strictly apart:
-  generated   frames produced by a station's traffic process;
-  scheduled   frames given a transmission start by the EDCA simulator
-              (simulated collisions included);
-  transmitted bursts accepted by UHD and confirmed with BURST_ACK
-              (hardware mode only);
+Each virtual station runs its own traffic process. A frame is handed to the
+radio at the instant it is generated; while the radio is busy, waiting frames
+leave in access-category order (AC_VO, AC_VI, AC_BE, AC_BK), then in order of
+generation. There is no channel-access simulation: one SDR transmits one
+burst at a time. Counters kept apart:
+  generated   frames produced by the stations' traffic processes;
+  transmitted bursts accepted by UHD and confirmed with BURST_ACK;
+  dropped     queue full, waited too long, refused by a safeguard, not sent;
   measured    RF occupancy from energy detection on received IQ samples.
 
-All virtual stations share one simulated collision domain with ideal carrier
-sensing. One SDR cannot reproduce independent radios: see TRAFFIC_GENERATOR.md.
 No Decentralized Congestion Control (DCC) mechanism is implemented.
 """
 from __future__ import annotations
@@ -39,10 +40,6 @@ import numpy as np
 
 # 802.11 OFDM PHY with 10 MHz channel spacing (802.11p): 8 us symbols.
 SAMPLE_RATE = 10e6
-SLOT_NS = 13_000
-SIFS_NS = 32_000
-# Approximate window in which two starts cannot sense each other (aCCATime).
-CCA_WINDOW_NS = 8_000
 DBPS = (24, 36, 48, 72, 96, 144, 192, 216)
 MBPS = tuple(d / 8 for d in DBPS)
 ENCODING_LABELS = ('BPSK 1/2', 'BPSK 3/4', 'QPSK 1/2', 'QPSK 3/4',
@@ -54,10 +51,8 @@ def airtime_ns(psdu_len, encoding):
     return 40_000 + 8_000 * math.ceil((22 + 8 * psdu_len) / DBPS[encoding])
 
 
-# EIFS - DIFS = SIFS + ACK duration at the lowest rate (802.11 EIFS definition).
-EIFS_EXTRA_NS = SIFS_NS + airtime_ns(14, 0)
-# dot11OCBActivated EDCA defaults: AIFSN, CWmin, CWmax (aCWmin 15, aCWmax 1023).
-EDCA = {'AC_VO': (2, 3, 7), 'AC_VI': (3, 7, 15), 'AC_BE': (6, 15, 1023), 'AC_BK': (9, 15, 1023)}
+# Transmission priority among waiting frames (not EDCA: no AIFS or backoff).
+AC_RANK = {'AC_VO': 0, 'AC_VI': 1, 'AC_BE': 2, 'AC_BK': 3}
 AC_UP = {'AC_BK': 1, 'AC_BE': 0, 'AC_VI': 5, 'AC_VO': 6}
 AC_TC = {'AC_VO': 0, 'AC_VI': 1, 'AC_BE': 2, 'AC_BK': 3}
 STATION_TYPES = {0: 'unknown', 1: 'pedestrian', 2: 'cyclist', 3: 'moped', 4: 'motorcycle',
@@ -88,14 +83,12 @@ DEFAULT_GROUP = {'name': 'gruppo', 'count': 1, 'message': 'cam', 'model': 'etsi_
                  'encoding': 2, 'ac': 'AC_BE', 'station_type': 5, 'speed_mps': 13.9,
                  'btp_port': 0, 'trace_source': 'all', 'mac': ''}
 DEFAULT_CONFIG = {
-    'seed': 1, 'duration_s': 60., 'queue_limit': 32, 'eifs_after_collision': True,
+    'seed': 1, 'queue_limit': 32, 'max_wait_ms': 100.,
     'mac_prefix': '02:11:00', 'station_id_base': 1000,
     'origin_lat': 45.0, 'origin_lon': 10.0, 'cam_check_ms': 100,
     'workload': {'kind': 'static', 'target': 'rate', 'steps': [[0., 1.]],
                  'start': .2, 'end': 1., 'ramp_s': 60.},
     'trace_speed': 1., 'trace_loop': True,
-    'synthetic_noise_dbfs': -70., 'synthetic_level_spread_db': 10.,
-    'hw_collision_policy': 'skip', 'hw_max_late_ms': 50.,
     'log_limit': 200000,
     'groups': [dict(DEFAULT_GROUP, name='veicoli', count=10),
                dict(DEFAULT_GROUP, name='RSU', count=1, model='periodic', rate_hz=1.,
@@ -442,7 +435,6 @@ def validate_config(config, trace=None):
     merged.update(json.loads(json.dumps(config)))
     out = {}
     out['seed'] = _number(merged['seed'], 'seed', 0, 2**32 - 1, True)
-    out['duration_s'] = _number(merged['duration_s'], 'durata', .1, 3600)
     out['queue_limit'] = _number(merged['queue_limit'], 'coda max', 1, 1024, True)
     out['log_limit'] = _number(merged['log_limit'], 'log_limit', 0, 2000000, True)
     out['station_id_base'] = _number(merged['station_id_base'], 'station ID base', 0, 2**32 - 1, True)
@@ -450,16 +442,10 @@ def validate_config(config, trace=None):
     out['origin_lon'] = _number(merged['origin_lon'], 'longitudine', -179, 179)
     out['cam_check_ms'] = _number(merged['cam_check_ms'], 'T_CheckCamGen', 10, 100, True)
     out['trace_speed'] = _number(merged['trace_speed'], 'velocità trace', .01, 100)
-    out['synthetic_noise_dbfs'] = _number(merged['synthetic_noise_dbfs'], 'rumore sintetico', -120, -20)
-    out['synthetic_level_spread_db'] = _number(merged['synthetic_level_spread_db'], 'dispersione livelli', 0, 60)
-    out['hw_max_late_ms'] = _number(merged['hw_max_late_ms'], 'ritardo massimo HW', 1, 1000)
-    for name in ('eifs_after_collision', 'trace_loop'):
-        if not isinstance(merged[name], bool):
-            raise ValueError(f'{name} deve essere booleano')
-        out[name] = merged[name]
-    if merged['hw_collision_policy'] not in ('skip', 'serialize'):
-        raise ValueError('hw_collision_policy: skip oppure serialize')
-    out['hw_collision_policy'] = merged['hw_collision_policy']
+    out['max_wait_ms'] = _number(merged['max_wait_ms'], 'attesa massima in coda', 1, 10000)
+    if not isinstance(merged['trace_loop'], bool):
+        raise ValueError('trace_loop deve essere booleano')
+    out['trace_loop'] = merged['trace_loop']
     try:
         prefix = bytes.fromhex(str(merged['mac_prefix']).replace(':', '').replace('-', ''))
     except ValueError:
@@ -520,7 +506,7 @@ def validate_config(config, trace=None):
             raise ValueError(f'{label}: messaggio cam, generic o pcap')
         if g['model'] not in MODELS:
             raise ValueError(f'{label}: modello non valido')
-        if g['ac'] not in EDCA:
+        if g['ac'] not in AC_RANK:
             raise ValueError(f'{label}: access category non valida')
         if g['model'] == 'etsi_cam' and g['message'] != 'cam':
             raise ValueError(f'{label}: il modello etsi_cam richiede messaggi CAM')
@@ -635,25 +621,17 @@ class Station:
         self.group = group
         self.mac = mac
         self.station_id = station_id
-        # Separate streams: the traffic process (timing, mobility, payload) must not
-        # depend on channel contention, which drives the MAC stream (backoff, scrambler).
+        # Separate streams: the traffic process (timing, mobility, payload) does
+        # not depend on how frames leave the radio; the PHY stream picks seeds.
         self.rng = random.Random(seed * 1000003 + index)
-        self.mac_rng = random.Random((seed * 1000003 + index) ^ 0x5eed_ed_ca)
+        self.phy_rng = random.Random((seed * 1000003 + index) ^ 0x5eed_ed_ca)
         self.model = group['model']
         self.message = group['message']
         self.ac = group['ac']
-        aifsn, cwmin, cwmax = EDCA[self.ac]
-        self.aifs_ns = SIFS_NS + aifsn * SLOT_NS
-        self.cw = cwmin
-        self.cwmax = cwmax
         self.encoding = group['encoding']
         self.queue = collections.deque()
-        self.backoff = 0
-        self.immediate = None
-        self.tx_busy = -1
         self.sequence = self.rng.randrange(4096)
         self.vehicle = Vehicle(self.rng, group['speed_mps'], config['origin_lat'], config['origin_lon'])
-        self.level_db = -self.rng.uniform(0, config['synthetic_level_spread_db'])
         self.last_cam = None
         self.last_lf = None
         self.t_gen_cam = T_GEN_CAM_MAX_NS
@@ -663,8 +641,8 @@ class Station:
         self.trace_pos = 0
         self.trace_base = 0
         self.stats = collections.Counter()
-        self.delay_sum = 0
-        self.delay_max = 0
+        self.delay_sum = 0.
+        self.delay_max = 0.
         self.delays = collections.deque(maxlen=2000)
 
 
@@ -672,7 +650,7 @@ class Station:
 
 class FrameRecord:
     __slots__ = ('uid', 'station', 'gen_ns', 'psdu', 'encoding', 'airtime_ns', 'seed', 'status',
-                 'tx_start_ns', 'tx_end_ns', 'collided', 'hw_status', 'hw_tx_unix', 'hw_late_ms')
+                 'tx_unix', 'delay_ms')
 
     def __init__(self, uid, station, gen_ns, psdu, encoding, seed):
         self.uid = uid
@@ -683,31 +661,25 @@ class FrameRecord:
         self.airtime_ns = airtime_ns(len(psdu), encoding)
         self.seed = seed
         self.status = 'queued'
-        self.tx_start_ns = -1
-        self.tx_end_ns = -1
-        self.collided = False
-        self.hw_status = ''
-        self.hw_tx_unix = 0.
-        self.hw_late_ms = 0.
+        self.tx_unix = 0.
+        self.delay_ms = None
 
 
-SERIES_FIELDS = ('generated', 'scheduled', 'collided', 'dropped', 'busy_ns', 'offered_ns',
-                 'transmitted', 'level', 'active')
+SERIES_FIELDS = ('generated', 'transmitted', 'dropped', 'offered_ns', 'airtime_ns',
+                 'level', 'active', 'rx_busy', 'rx_windows')
+DROP_STATUSES = ('dropped_queue', 'expired', 'refused', 'not_sent')
 
 
-class Simulation:
-    """Single-collision-domain EDCA simulator with integer nanosecond time.
+class Generator:
+    """Virtual stations' traffic processes and the transmit queue of one radio.
 
-    Broadcast frames: no ACK, no retransmission, CW remains CWmin. A frame
-    arriving while the medium has been idle for at least AIFS with a zero
-    backoff is sent immediately; otherwise the EDCA backoff procedure applies,
-    including post-transmission backoff. Starts within CCA_WINDOW_NS collide.
+    Time is in integer nanoseconds since the session start (host monotonic
+    clock); `epoch` maps it to Unix time for ITS timestamps and exports.
     """
 
-    def __init__(self, config, trace=None, epoch=None, on_scheduled=None):
+    def __init__(self, config, trace=None, epoch=None):
         self.cfg = config
         self.epoch = time.time() if epoch is None else epoch
-        self.on_scheduled = on_scheduled
         self.trace = trace
         self.stations = []
         prefix = parse_mac_text(config['mac_prefix'] + ':00:00:00')[:3]
@@ -721,22 +693,16 @@ class Simulation:
         self.workload = Workload(config['workload'], len(self.stations))
         self.heap = []
         for s in self.stations:
-            heapq.heappush(self.heap, (self._first_event(s), s.idx))
+            first = self._first_event(s)
+            if first != math.inf:
+                heapq.heappush(self.heap, (first, s.idx))
+        self.ready = []
         self.now = 0
-        self.busy_until = 0
-        self.idle_start = 0
-        self.busy_id = 0
-        self.after_collision = False
-        self.contenders = set()
-        self.counting = set()
         self.log = []
         self.log_truncated = False
         self.uid = 0
         self.totals = collections.Counter()
         self.series = {k: [] for k in SERIES_FIELDS}
-        self.last_busy = (0, 0)
-        # Hardware mode schedules ahead of the wall clock; reports use this clock.
-        self.clock_ns = None
 
     # -- traffic processes ------------------------------------------------
     def _first_event(self, s):
@@ -853,9 +819,9 @@ class Simulation:
         return its_msdu(s.mac, g['station_type'], stamp, lat, lon, 0 if stationary else speed,
                         heading, s.ac, g['btp_port'] or BTP_PORT_CAM, cam)
 
-    # -- statistics helpers -----------------------------------------------
+    # -- bookkeeping ---------------------------------------------------------
     def _bin(self, t_ns):
-        index = int(t_ns // BIN_NS)
+        index = int(max(0, t_ns) // BIN_NS)
         series = self.series
         while len(series['generated']) <= index:
             start = len(series['generated']) * BIN_NS
@@ -865,37 +831,15 @@ class Simulation:
             series['active'][-1] = self.workload.active(start)
         return index
 
-    def _add_busy(self, start, end):
-        while start < end:
-            index = self._bin(start)
-            stop = min(end, (index + 1) * BIN_NS)
-            self.series['busy_ns'][index] += stop - start
-            start = stop
-
-    # -- EDCA ---------------------------------------------------------------
-    def _draw(self, s):
-        return s.mac_rng.randint(0, s.cw)
-
-    def _defer(self, s):
-        extra = EIFS_EXTRA_NS if (self.cfg['eifs_after_collision'] and self.after_collision
-                                  and s.tx_busy != self.busy_id) else 0
-        return s.aifs_ns + extra
-
-    def _candidate(self, s):
-        if s.immediate is not None:
-            return s.immediate
-        return self.idle_start + self._defer(s) + s.backoff * SLOT_NS
-
-    def _arrival(self, s, t):
+    def _generate(self, s, t):
         msdu, nxt = self._process(s, t)
         if nxt is not None and nxt != math.inf:
             heapq.heappush(self.heap, (nxt, s.idx))
         if msdu is None:
             return
-        seed = s.mac_rng.randint(1, 127)
         psdu = qos_data_mpdu(s.mac, s.sequence, AC_UP[s.ac], msdu)
         s.sequence = (s.sequence + 1) % 4096
-        frame = FrameRecord(self.uid, s.idx, t, psdu, s.encoding, seed)
+        frame = FrameRecord(self.uid, s.idx, t, psdu, s.encoding, s.phy_rng.randint(1, 127))
         self.uid += 1
         if len(self.log) < self.cfg['log_limit']:
             self.log.append(frame)
@@ -908,118 +852,71 @@ class Simulation:
         s.stats['generated'] += 1
         s.stats['bytes'] += len(psdu)
         if len(s.queue) >= self.cfg['queue_limit']:
-            frame.status = 'dropped_queue'
-            self.totals['dropped_queue'] += 1
-            s.stats['dropped_queue'] += 1
-            self.series['dropped'][index] += 1
+            self.mark(frame, 'dropped_queue')
             return
         s.queue.append(frame)
-        if len(s.queue) > 1:
-            return
-        if t < self.busy_until:
-            if s.backoff == 0:
-                s.backoff = self._draw(s)
-        else:
-            start = self.idle_start + self._defer(s)
-            if s.backoff and t > start and (t - start) // SLOT_NS >= s.backoff:
-                s.backoff = 0
-            if s.backoff == 0 and t >= start:
-                s.immediate = t
-        self.contenders.add(s)
-        self.counting.add(s)
+        heapq.heappush(self.ready, (AC_RANK[s.ac], t, frame.uid, frame))
 
-    def _transmit(self, group, t0):
-        end = t0
-        frames = []
-        for s in group:
-            frame = s.queue.popleft()
-            frame.tx_start_ns = self._candidate(s)
-            frame.tx_end_ns = frame.tx_start_ns + frame.airtime_ns
-            end = max(end, frame.tx_end_ns)
-            frames.append((s, frame))
-        for s in self.counting - set(group):
-            if s.immediate is not None:
-                s.immediate = None
-                s.backoff = self._draw(s)
-            else:
-                start = self.idle_start + self._defer(s)
-                if t0 > start:
-                    s.backoff = max(0, s.backoff - (t0 - start) // SLOT_NS)
-        self.busy_id += 1
-        collided = len(group) > 1
-        for s, frame in frames:
-            s.immediate = None
-            s.backoff = self._draw(s)
-            s.tx_busy = self.busy_id
-            frame.status = 'scheduled'
-            frame.collided = collided
-            delay = frame.tx_start_ns - frame.gen_ns
+    def generate_until(self, t_ns):
+        """Run every traffic process up to t_ns (inclusive)."""
+        heap = self.heap
+        while heap and heap[0][0] <= t_ns:
+            t, index = heapq.heappop(heap)
+            self._generate(self.stations[index], t)
+        self.now = max(self.now, t_ns)
+        self._bin(self.now - 1)
+
+    def next_event_ns(self):
+        return self.heap[0][0] if self.heap else math.inf
+
+    def pop_ready(self, now_ns, max_wait_ns):
+        """Highest-priority waiting frame; frames older than max_wait are expired."""
+        while self.ready:
+            frame = heapq.heappop(self.ready)[3]
+            head = self.stations[frame.station].queue.popleft()
+            assert head is frame
+            if now_ns - frame.gen_ns > max_wait_ns:
+                self.mark(frame, 'expired')
+                continue
+            return frame
+        return None
+
+    def mark(self, frame, status, tx_unix=0.):
+        s = self.stations[frame.station]
+        frame.status = status
+        s.stats[status] += 1
+        self.totals[status] += 1
+        if status == 'transmitted':
+            frame.tx_unix = tx_unix
+            delay = (tx_unix - self.epoch) * 1000 - frame.gen_ns / 1e6
+            frame.delay_ms = delay
             s.delay_sum += delay
             s.delay_max = max(s.delay_max, delay)
             s.delays.append(delay)
-            s.stats['scheduled'] += 1
             s.stats['airtime_ns'] += frame.airtime_ns
-            self.totals['scheduled'] += 1
-            index = self._bin(frame.tx_start_ns)
-            self.series['scheduled'][index] += 1
-            if collided:
-                s.stats['collided'] += 1
-                self.totals['collided'] += 1
-                self.series['collided'][index] += 1
-            if not s.queue:
-                self.contenders.discard(s)
-        for s in list(self.counting):
-            if s.backoff == 0 and not s.queue and s.immediate is None:
-                self.counting.discard(s)
-        if collided:
-            self.totals['collision_events'] += 1
-        self._add_busy(t0, end)
-        self.totals['busy_ns'] += end - t0
-        self.last_busy = (t0, end)
-        self.busy_until = self.idle_start = end
-        self.after_collision = collided
-        if self.on_scheduled is not None:
-            for _, frame in frames:
-                self.on_scheduled(frame)
+            self.totals['airtime_ns'] += frame.airtime_ns
+            self.totals['delay_sum'] += delay
+            self.totals['delay_max'] = max(self.totals['delay_max'], delay)
+            index = self._bin(int((tx_unix - self.epoch) * 1e9))
+            self.series['transmitted'][index] += 1
+            self.series['airtime_ns'][index] += frame.airtime_ns
+        else:
+            self.series['dropped'][self._bin(max(frame.gen_ns, self.now - 1))] += 1
 
-    def advance(self, until_ns):
-        """Process all events with time <= until_ns."""
-        heap = self.heap
-        while True:
-            t_arr = heap[0][0] if heap else math.inf
-            best = min((self._candidate(s) for s in self.contenders), default=math.inf)
-            if t_arr < best + CCA_WINDOW_NS and t_arr <= until_ns:
-                _, index = heapq.heappop(heap)
-                self._arrival(self.stations[index], t_arr)
-                continue
-            if best <= until_ns:
-                group = [s for s in self.contenders if self._candidate(s) < best + CCA_WINDOW_NS]
-                self._transmit(sorted(group, key=lambda s: s.idx), best)
-                continue
-            break
-        self.now = max(self.now, until_ns)
-        self._bin(max(0, until_ns - 1))
+    def flush(self, status='not_sent'):
+        while self.ready:
+            frame = heapq.heappop(self.ready)[3]
+            self.stations[frame.station].queue.popleft()
+            self.mark(frame, status)
 
-    def finish(self, end_ns):
-        self.advance(end_ns)
-        for s in self.stations:
-            while s.queue:
-                frame = s.queue.popleft()
-                frame.status = 'unsent_at_end'
-                s.stats['unsent_at_end'] += 1
-                self.totals['unsent_at_end'] += 1
-        self.contenders.clear()
+    def record_rx(self, t_ns, busy, windows):
+        index = self._bin(t_ns)
+        self.series['rx_busy'][index] += busy
+        self.series['rx_windows'][index] += windows
 
     # -- reporting ------------------------------------------------------------
     def elapsed_ns(self):
-        return max(1, self.now if self.clock_ns is None else min(self.now, self.clock_ns))
-
-    def busy_ns_until(self, t_ns):
-        busy = self.totals['busy_ns']
-        start, end = self.last_busy
-        if end > t_ns:
-            busy -= end - max(start, t_ns)
-        return max(0, busy)
+        return max(1, self.now)
 
     def station_rows(self):
         rows = []
@@ -1027,52 +924,56 @@ class Simulation:
         for s in self.stations:
             st = s.stats
             delays = sorted(s.delays)
-            p95 = delays[min(len(delays) - 1, int(.95 * len(delays)))] / 1e6 if delays else None
+            p95 = delays[min(len(delays) - 1, int(.95 * len(delays)))] if delays else None
+            sent = st['transmitted']
             rows.append({'index': s.idx, 'group': s.group['name'], 'mac': format_mac(s.mac),
                          'station_id': s.station_id, 'message': s.message, 'model': s.model,
                          'ac': s.ac, 'encoding': s.encoding, 'rate_mbps': MBPS[s.encoding],
-                         'generated': st['generated'], 'scheduled': st['scheduled'],
-                         'collided': st['collided'], 'dropped_queue': st['dropped_queue'],
-                         'unsent_at_end': st['unsent_at_end'], 'queued': len(s.queue),
-                         'transmitted': st['transmitted'], 'hw_late': st['hw_late'],
-                         'hw_skipped_collision': st['hw_skipped_collision'],
+                         'generated': st['generated'], 'transmitted': sent,
+                         'dropped_queue': st['dropped_queue'], 'expired': st['expired'],
+                         'refused': st['refused'], 'not_sent': st['not_sent'], 'queued': len(s.queue),
                          'bytes_generated': st['bytes'],
                          'mean_psdu_bytes': round(st['bytes'] / st['generated'], 1) if st['generated'] else None,
                          'generation_rate_hz': round(st['generated'] / elapsed, 3),
+                         'transmission_rate_hz': round(sent / elapsed, 3),
                          'airtime_s': round(st['airtime_ns'] / 1e9, 6),
-                         'mean_access_delay_ms': round(s.delay_sum / st['scheduled'] / 1e6, 4) if st['scheduled'] else None,
-                         'p95_access_delay_ms': None if p95 is None else round(p95, 4),
-                         'max_access_delay_ms': round(s.delay_max / 1e6, 4) if st['scheduled'] else None})
+                         'mean_delay_ms': round(s.delay_sum / sent, 3) if sent else None,
+                         'p95_delay_ms': None if p95 is None else round(p95, 3),
+                         'max_delay_ms': round(s.delay_max, 3) if sent else None})
         return rows
 
     def window(self, seconds=1.):
-        """Totals over the last complete `seconds` of simulated time."""
+        """Rates over the last complete `seconds` of the session."""
         bins = max(1, int(round(seconds * 1e9 / BIN_NS)))
         last = int(self.elapsed_ns() // BIN_NS)
         first = max(0, last - bins)
         span = max(1, last - first) * BIN_NS / 1e9
-        out = {}
-        for key in ('generated', 'scheduled', 'collided', 'busy_ns', 'offered_ns', 'transmitted'):
-            out[key] = sum(self.series[key][first:last]) / span
-        return out
+        pick = lambda key: sum(self.series[key][first:last])
+        windows = pick('rx_windows')
+        return {'generated': pick('generated') / span, 'transmitted': pick('transmitted') / span,
+                'dropped': pick('dropped') / span, 'airtime': pick('airtime_ns') / (span * 1e9),
+                'rx_occupancy': pick('rx_busy') / windows if windows else None}
 
     def summary(self):
         elapsed = self.elapsed_ns()
         t = self.totals
         recent = self.window(1.)
-        busy = self.busy_ns_until(elapsed)
-        return {'epoch_unix': self.epoch, 'simulated_s': elapsed / 1e9, 'stations': len(self.stations),
-                'generated': t['generated'], 'scheduled': t['scheduled'], 'collided': t['collided'],
-                'collision_events': t['collision_events'], 'dropped_queue': t['dropped_queue'],
-                'unsent_at_end': t['unsent_at_end'],
-                'queued': sum(len(s.queue) for s in self.stations),
+        sent = t['transmitted']
+        return {'epoch_unix': self.epoch, 'elapsed_s': elapsed / 1e9, 'stations': len(self.stations),
+                'generated': t['generated'], 'transmitted': sent,
+                'dropped_queue': t['dropped_queue'], 'expired': t['expired'], 'refused': t['refused'],
+                'not_sent': t['not_sent'], 'dropped': sum(t[k] for k in DROP_STATUSES),
+                'queued': len(self.ready),
                 'generation_rate_hz': t['generated'] / (elapsed / 1e9),
                 'generation_rate_hz_1s': recent['generated'],
-                'scheduled_rate_hz_1s': recent['scheduled'],
+                'transmission_rate_hz': sent / (elapsed / 1e9),
+                'transmission_rate_hz_1s': recent['transmitted'],
+                'tx_airtime_ratio': min(1., t['airtime_ns'] / elapsed),
+                'tx_airtime_ratio_1s': min(1., recent['airtime']),
                 'offered_load': sum(self.series['offered_ns']) / elapsed,
-                'sim_channel_busy_ratio': min(1., busy / elapsed),
-                'sim_channel_busy_ratio_1s': min(1., recent['busy_ns'] / 1e9),
-                'collision_ratio': t['collided'] / t['scheduled'] if t['scheduled'] else 0.,
+                'rx_occupancy_1s': recent['rx_occupancy'],
+                'mean_delay_ms': t['delay_sum'] / sent if sent else None,
+                'max_delay_ms': t['delay_max'] if sent else None,
                 'log_frames': len(self.log), 'log_truncated': self.log_truncated}
 
     def series_rows(self, max_points=None):
@@ -1083,38 +984,38 @@ class Simulation:
             stop = min(n, start + group)
             span = (stop - start) * BIN_NS / 1e9
             pick = lambda key: self.series[key][start:stop]
+            windows = sum(pick('rx_windows'))
             rows.append({'t_s': round(start * BIN_NS / 1e9, 3), 'span_s': span,
                          'level': pick('level')[0], 'active_stations': pick('active')[0],
-                         'generated': sum(pick('generated')), 'scheduled': sum(pick('scheduled')),
-                         'collided': sum(pick('collided')), 'dropped_queue': sum(pick('dropped')),
-                         'transmitted': sum(pick('transmitted')),
+                         'generated': sum(pick('generated')), 'transmitted': sum(pick('transmitted')),
+                         'dropped': sum(pick('dropped')),
                          'generation_rate_hz': sum(pick('generated')) / span,
+                         'transmission_rate_hz': sum(pick('transmitted')) / span,
+                         'tx_airtime_ratio': min(1., sum(pick('airtime_ns')) / (span * 1e9)),
                          'offered_load': sum(pick('offered_ns')) / (span * 1e9),
-                         'sim_channel_busy_ratio': min(1., sum(pick('busy_ns')) / (span * 1e9))})
+                         'rx_occupancy': sum(pick('rx_busy')) / windows if windows else None})
         return rows
 
 
 # ------------------------------------------------------------------ exports --
 
-def frames_for_pcap(sim, which):
+def frames_for_pcap(gen, which):
     if which == 'generated':
-        items = [(sim.epoch + f.gen_ns / 1e9, f) for f in sim.log]
-    elif which == 'scheduled':
-        items = [(sim.epoch + f.tx_start_ns / 1e9, f) for f in sim.log if f.status == 'scheduled']
+        items = [(gen.epoch + f.gen_ns / 1e9, f) for f in gen.log]
     elif which == 'transmitted':
-        items = [(f.hw_tx_unix, f) for f in sim.log if f.hw_status == 'transmitted']
+        items = [(f.tx_unix, f) for f in gen.log if f.status == 'transmitted']
     else:
-        raise ValueError('Insieme PCAP: generated, scheduled oppure transmitted')
+        raise ValueError('Insieme PCAP: generated oppure transmitted')
     items.sort(key=lambda item: item[0])
     return items
 
 
-def pcap_bytes(sim, phy, which='scheduled', frequency=5860e6):
+def pcap_bytes(gen, phy, which='transmitted', frequency=5860e6):
     """Radiotap PCAP written by the modem's existing Pcap class."""
     with tempfile.TemporaryDirectory() as folder:
         writer = phy.Pcap(Path(folder) / 'traffic.pcap', frequency, SAMPLE_RATE)
         try:
-            for timestamp, frame in frames_for_pcap(sim, which):
+            for timestamp, frame in frames_for_pcap(gen, which):
                 writer.write(phy.Frame(frame.psdu, frame.encoding, timestamp, 0., 0.))
         finally:
             writer.close()
@@ -1131,42 +1032,36 @@ def _csv(rows, fields):
 
 
 STATION_FIELDS = ('index', 'group', 'mac', 'station_id', 'message', 'model', 'ac', 'encoding',
-                  'rate_mbps', 'generated', 'scheduled', 'collided', 'dropped_queue', 'unsent_at_end',
-                  'queued', 'transmitted', 'hw_late', 'hw_skipped_collision', 'bytes_generated',
-                  'mean_psdu_bytes', 'generation_rate_hz', 'airtime_s', 'mean_access_delay_ms',
-                  'p95_access_delay_ms', 'max_access_delay_ms')
-FRAME_FIELDS = ('uid', 'station', 'mac', 'gen_time_s', 'psdu_bytes', 'encoding', 'rate_mbps', 'ac',
-                'status', 'tx_start_s', 'tx_end_s', 'airtime_us', 'access_delay_ms', 'collided',
-                'hw_status', 'hw_tx_unix', 'hw_lateness_ms')
-SERIES_CSV_FIELDS = ('t_s', 'span_s', 'level', 'active_stations', 'generated', 'scheduled', 'collided',
-                     'dropped_queue', 'transmitted', 'generation_rate_hz', 'offered_load',
-                     'sim_channel_busy_ratio')
+                  'rate_mbps', 'generated', 'transmitted', 'dropped_queue', 'expired', 'refused',
+                  'not_sent', 'queued', 'bytes_generated', 'mean_psdu_bytes', 'generation_rate_hz',
+                  'transmission_rate_hz', 'airtime_s', 'mean_delay_ms', 'p95_delay_ms', 'max_delay_ms')
+FRAME_FIELDS = ('uid', 'station', 'mac', 'ac', 'gen_time_s', 'gen_unix', 'psdu_bytes', 'encoding',
+                'rate_mbps', 'airtime_us', 'status', 'tx_unix', 'delay_ms')
+SERIES_CSV_FIELDS = ('t_s', 'span_s', 'level', 'active_stations', 'generated', 'transmitted', 'dropped',
+                     'generation_rate_hz', 'transmission_rate_hz', 'tx_airtime_ratio', 'offered_load',
+                     'rx_occupancy')
 
 
-def stations_csv(sim):
-    return _csv(sim.station_rows(), STATION_FIELDS)
+def stations_csv(gen):
+    return _csv(gen.station_rows(), STATION_FIELDS)
 
 
-def frames_csv(sim):
+def frames_csv(gen):
     def rows():
-        for f in sim.log:
-            s = sim.stations[f.station]
-            scheduled = f.tx_start_ns >= 0
-            yield {'uid': f.uid, 'station': f.station, 'mac': format_mac(s.mac),
-                   'gen_time_s': f'{f.gen_ns / 1e9:.9f}', 'psdu_bytes': len(f.psdu),
-                   'encoding': f.encoding, 'rate_mbps': MBPS[f.encoding], 'ac': s.ac, 'status': f.status,
-                   'tx_start_s': f'{f.tx_start_ns / 1e9:.9f}' if scheduled else None,
-                   'tx_end_s': f'{f.tx_end_ns / 1e9:.9f}' if scheduled else None,
-                   'airtime_us': f.airtime_ns / 1000,
-                   'access_delay_ms': f'{(f.tx_start_ns - f.gen_ns) / 1e6:.6f}' if scheduled else None,
-                   'collided': int(f.collided), 'hw_status': f.hw_status,
-                   'hw_tx_unix': f'{f.hw_tx_unix:.6f}' if f.hw_tx_unix else None,
-                   'hw_lateness_ms': f'{f.hw_late_ms:.3f}' if f.hw_status in ('transmitted', 'late') else None}
+        for f in gen.log:
+            s = gen.stations[f.station]
+            sent = f.status == 'transmitted'
+            yield {'uid': f.uid, 'station': f.station, 'mac': format_mac(s.mac), 'ac': s.ac,
+                   'gen_time_s': f'{f.gen_ns / 1e9:.9f}', 'gen_unix': f'{gen.epoch + f.gen_ns / 1e9:.6f}',
+                   'psdu_bytes': len(f.psdu), 'encoding': f.encoding, 'rate_mbps': MBPS[f.encoding],
+                   'airtime_us': f.airtime_ns / 1000, 'status': f.status,
+                   'tx_unix': f'{f.tx_unix:.6f}' if sent else None,
+                   'delay_ms': f'{f.delay_ms:.3f}' if sent else None}
     return _csv(rows(), FRAME_FIELDS)
 
 
-def series_csv(sim):
-    return _csv(sim.series_rows(), SERIES_CSV_FIELDS)
+def series_csv(gen):
+    return _csv(gen.series_rows(), SERIES_CSV_FIELDS)
 
 
 # --------------------------------------------------------- RF measurements --
@@ -1219,6 +1114,10 @@ class OccupancyMeter:
             while self.recent and self.recent[0][0] < now - 1:
                 self.recent.popleft()
 
+    def totals(self):
+        with self.lock:
+            return self.busy, self.windows
+
     def snapshot(self, now=None):
         now = time.monotonic() if now is None else now
         with self.lock:
@@ -1233,111 +1132,50 @@ class OccupancyMeter:
                     'margin_db': self.margin_db}
 
 
-class Synthesizer:
-    """Composite baseband of scheduled frames for display only, never transmitted.
-
-    Waveforms are cached per (PSDU length, encoding) and therefore represent
-    the PPDU duration and spectrum, not each frame's exact payload. Collided
-    frames are summed, as overlapping signals would be at a receiver.
-    """
-
-    def __init__(self, phy, config, stations, seed=0):
-        self.phy = phy
-        self.cache = collections.OrderedDict()
-        self.noise = 10 ** (config['synthetic_noise_dbfs'] / 20)
-        self.gains = [10 ** (s.level_db / 20) for s in stations]
-        self.rng = np.random.default_rng(seed)
-
-    def waveform(self, length, encoding):
-        key = (length, encoding)
-        if key not in self.cache:
-            body = bytes(max(0, length - 4))
-            psdu = body + struct.pack('<I', zlib.crc32(body))
-            self.cache[key] = self.phy.encode(psdu, encoding, 93, .15)
-            if len(self.cache) > 256:
-                self.cache.popitem(last=False)
-        self.cache.move_to_end(key)
-        return self.cache[key]
-
-    def render(self, frames, start_ns, stop_ns):
-        n = int(round((stop_ns - start_ns) * SAMPLE_RATE / 1e9))
-        iq = ((self.rng.standard_normal(n) + 1j * self.rng.standard_normal(n)) *
-              (self.noise / math.sqrt(2))).astype(np.complex64)
-        for frame in frames:
-            if frame.tx_end_ns <= start_ns or frame.tx_start_ns >= stop_ns:
-                continue
-            wave = self.waveform(len(frame.psdu), frame.encoding)
-            offset = int(round((frame.tx_start_ns - start_ns) * SAMPLE_RATE / 1e9))
-            a, b = max(0, offset), min(n, offset + len(wave))
-            if a < b:
-                phase = np.exp(2j * np.pi * self.rng.random()) * self.gains[frame.station]
-                iq[a:b] += (wave[a - offset:b - offset] * phase).astype(np.complex64)
-        return iq
-
-
 # --------------------------------------------------------------- controller --
 
-class HardwareItem:
-    __slots__ = ('frame', 'due_unix', 'psdu', 'encoding', 'seed')
-
-    def __init__(self, frame, due_unix):
-        self.frame = frame
-        self.due_unix = due_unix
-        self.psdu = frame.psdu
-        self.encoding = frame.encoding
-        self.seed = frame.seed
-
-
 class TrafficController:
-    """Runs one traffic session at a time: realtime, batch or hardware."""
+    """One transmission session at a time, fed to the modem's TX thread."""
 
-    def __init__(self, phy, monitor_factory, radio_state=None, rx_spectrum=None, rx_waterfall=None,
-                 hw_enabled=False, hw_max_duration=30., hw_max_tx_gain=.5, hw_max_frames=20000,
-                 frequency=5860e6):
+    def __init__(self, phy, radio_state=None, rx_spectrum=None, rx_waterfall=None, enabled=True,
+                 max_duration=30., max_tx_gain=.5, max_frames=20000, frequency=5860e6):
         self.phy = phy
-        self.monitor_factory = monitor_factory
         self.radio_state = radio_state or (lambda: {})
         self.rx_spectrum = rx_spectrum
         self.rx_waterfall = rx_waterfall
-        self.hw_limits = {'enabled': bool(hw_enabled),
-                          'max_duration_s': min(HW_DURATION_CAP_S, float(hw_max_duration)),
-                          'max_tx_gain': float(hw_max_tx_gain), 'max_frames': int(hw_max_frames)}
+        self.limits = {'enabled': bool(enabled),
+                       'max_duration_s': min(HW_DURATION_CAP_S, float(max_duration)),
+                       'max_tx_gain': float(max_tx_gain), 'max_frames': int(max_frames)}
         self.frequency = frequency
         self.lock = threading.RLock()
         self.cond = threading.Condition(self.lock)
         self.trace = None
         self.config = validate_config({})
-        self.sim = None
-        self.mode = None
+        self.gen = None
         self.state = 'idle'
         self.error = ''
         self.thread = None
         self.stop_event = threading.Event()
         self.duration_s = 0.
         self.started_mono = None
-        self.monitor = monitor_factory()
-        self.synthetic_meter = OccupancyMeter(source='synthetic')
+        self.deadline = 0.
+        self.active = False
         self.rx_meter = OccupancyMeter(source='rx')
-        self.hw_queue = collections.deque()
-        self.hw_active = False
-        self.hw_deadline = 0.
-        self.hw_stats = collections.Counter()
-        self.hw_late_sum = 0.
-        self.hw_late_max = 0.
+        self.rx_mark = (0, 0)
         self.run_id = 0
 
     # -- configuration --------------------------------------------------------
     def configure(self, config):
         with self.lock:
             if self.running():
-                raise ValueError('Fermare la sessione di traffico prima di modificarla')
+                raise ValueError('Fermare il generatore prima di modificarlo')
             self.config = validate_config(config, self.trace)
 
     def load_trace(self, data, name='trace.pcap'):
         trace = Trace(data, name)
         with self.lock:
             if self.running():
-                raise ValueError('Fermare la sessione di traffico prima di caricare un trace')
+                raise ValueError('Fermare il generatore prima di caricare un trace')
             self.trace = trace
             return trace.summary
 
@@ -1350,16 +1188,16 @@ class TrafficController:
 
     def radio_stopped(self):
         with self.cond:
-            if self.hw_active:
-                self.error = 'Radio fermata: trasmissione hardware interrotta'
+            if self.active:
+                self.error = 'Radio fermata: generatore interrotto'
                 self.stop_event.set()
             self.cond.notify_all()
 
-    # -- hardware gate ------------------------------------------------------------
-    def hardware_refusal(self, acknowledge=None, duration=None):
-        limits = self.hw_limits
+    # -- safeguards -------------------------------------------------------------
+    def refusal(self, acknowledge=None, duration=None):
+        limits = self.limits
         if not limits['enabled']:
-            return 'Trasmissione hardware disabilitata (--traffic-no-hw-tx o modalità demo)'
+            return 'Generatore disabilitato (--traffic-no-hw-tx o modalità demo)'
         radio = self.radio_state()
         if radio.get('demo'):
             return 'Modalità demo: nessuna radio'
@@ -1375,192 +1213,111 @@ class TrafficController:
         if acknowledge is not None and acknowledge != HW_ACK:
             return 'Conferma del setup RF isolato e attenuato mancante'
         if duration is not None and not 0 < duration <= limits['max_duration_s']:
-            return f"Durata hardware ammessa: 0..{limits['max_duration_s']} s"
+            return f"Durata ammessa: 0..{limits['max_duration_s']} s"
         return ''
 
-    def hw_check(self, args):
+    def check(self, args):
         """Re-checked by the modem's TX thread before every burst."""
-        if not self.hw_active:
-            return 'sessione hardware non attiva'
-        if time.time() > self.hw_deadline:
+        if not self.active:
+            return 'generatore non attivo'
+        if time.monotonic() > self.deadline:
             return 'durata massima raggiunta'
-        if getattr(args, 'tx_gain', 1) > self.hw_limits['max_tx_gain']:
+        if getattr(args, 'tx_gain', 1) > self.limits['max_tx_gain']:
             return 'tx_gain oltre il limite'
         if getattr(args, 'sample_rate', 0) != SAMPLE_RATE:
             return 'sample rate diverso da 10 MS/s'
-        if self.hw_stats['transmitted'] >= self.hw_limits['max_frames']:
+        if self.gen.totals['transmitted'] >= self.limits['max_frames']:
             return 'numero massimo di frame raggiunto'
         return ''
 
-    def next_hw_burst(self, timeout=.05):
+    # -- TX thread interface ------------------------------------------------------
+    def _now_ns(self):
+        return int((time.monotonic() - self.started_mono) * 1e9)
+
+    def next_burst(self, timeout=.05):
+        """Next frame to send, as soon as it is generated (blocks up to timeout)."""
         deadline = time.monotonic() + timeout
         with self.cond:
             while True:
-                if self.hw_queue and self.hw_active:
-                    wait = self.hw_queue[0].due_unix - time.time()
-                    if wait <= .001:
-                        item = self.hw_queue.popleft()
-                        late = -wait * 1000
-                        if late > self.config['hw_max_late_ms']:
-                            self._hw_mark(item, 'late', late_ms=late)
-                            continue
-                        return item
-                else:
-                    wait = timeout
+                wait = timeout
+                if self.active:
+                    now = min(self._now_ns(), int(self.duration_s * 1e9))
+                    self.gen.generate_until(now)
+                    frame = self.gen.pop_ready(now, int(self.config['max_wait_ms'] * 1e6))
+                    if frame is not None:
+                        return frame
+                    wait = (self.gen.next_event_ns() - now) / 1e9
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     return None
-                self.cond.wait(min(remaining, max(.0005, wait)))
+                self.cond.wait(min(remaining, max(.0002, wait)))
 
-    def _hw_mark(self, item, status, late_ms=0., started=0.):
-        frame = item.frame
-        frame.hw_status = status
-        frame.hw_late_ms = late_ms
-        frame.hw_tx_unix = started
-        self.hw_stats[status] += 1
-        if self.sim is not None:
-            station = self.sim.stations[frame.station]
-            key = {'transmitted': 'transmitted', 'late': 'hw_late',
-                   'skipped_collision': 'hw_skipped_collision'}.get(status, 'hw_' + status)
-            station.stats[key] += 1
-
-    def hw_transmitted(self, item, started_unix):
+    def transmitted(self, frame, started_unix):
         with self.lock:
-            late = (started_unix - item.due_unix) * 1000
-            self._hw_mark(item, 'transmitted', late_ms=late, started=started_unix)
-            self.hw_late_sum += late
-            self.hw_late_max = max(self.hw_late_max, late)
-            if self.sim is not None:
-                rel = int((started_unix - self.sim.epoch) * 1e9)
-                self.sim.series['transmitted'][self.sim._bin(max(0, rel))] += 1
+            self.gen.mark(frame, 'transmitted', started_unix)
 
-    def hw_refused(self, item, reason):
+    def refused(self, frame, reason):
         with self.lock:
-            self._hw_mark(item, 'refused')
-            self.hw_stats['refusal:' + reason] += 1
-            if reason in ('durata massima raggiunta', 'numero massimo di frame raggiunto',
-                          'tx_gain oltre il limite', 'sample rate diverso da 10 MS/s'):
-                self.error = self.error or f'Trasmissione hardware interrotta: {reason}'
+            self.gen.mark(frame, 'refused')
+            if reason != 'generatore non attivo':
+                self.error = self.error or f'Generatore interrotto: {reason}'
                 self.stop_event.set()
 
     # -- sessions -------------------------------------------------------------------
-    def start(self, mode, acknowledge=None, duration=None):
+    def start(self, acknowledge=None, duration=None):
         with self.lock:
             if self.running():
-                raise ValueError('Sessione di traffico già in corso')
-            if mode not in ('realtime', 'batch', 'hardware'):
-                raise ValueError('Modalità: realtime, batch oppure hardware')
-            duration = self.config['duration_s'] if duration is None else _number(duration, 'durata', .1, 3600)
-            if mode == 'hardware':
-                refusal = self.hardware_refusal(acknowledge, duration)
-                if refusal:
-                    raise ValueError(refusal)
-                if self.config['workload']['kind'] != 'static':
-                    raise ValueError('In hardware è ammesso solo il carico statico; usare la simulazione offline')
+                raise ValueError('Generatore già in esecuzione')
+            if duration is None:
+                raise ValueError('Durata richiesta')
+            duration = _number(duration, 'durata', .1, HW_DURATION_CAP_S)
+            refusal = self.refusal(acknowledge if acknowledge is not None else '', duration)
+            if refusal:
+                raise ValueError(refusal)
             self.stop_event = threading.Event()
-            self.mode = mode
             self.state = 'running'
             self.error = ''
             self.duration_s = duration
             self.run_id += 1
-            self.hw_queue.clear()
-            self.hw_stats = collections.Counter()
-            self.hw_late_sum = self.hw_late_max = 0.
-            self.monitor = self.monitor_factory()
-            self.synthetic_meter.reset()
+            self.gen = Generator(self.config, self.trace, time.time())
             self.started_mono = time.monotonic()
-            hook = self._enqueue_hw if mode == 'hardware' else None
-            self.sim = Simulation(self.config, self.trace, time.time(), hook)
-            if mode == 'hardware':
-                self.hw_active = True
-                self.hw_deadline = time.time() + duration + .5
-            target = self._run_batch if mode == 'batch' else self._run_paced
-            self.thread = threading.Thread(target=self._guard, args=(target,), daemon=True,
-                                           name=f'traffic-{mode}')
+            self.deadline = self.started_mono + duration + .5
+            self.rx_mark = self.rx_meter.totals()
+            self.active = True
+            self.thread = threading.Thread(target=self._run, daemon=True, name='traffic-generator')
             self.thread.start()
 
-    def _guard(self, target):
+    def _sample_rx(self, now):
+        busy, windows = self.rx_meter.totals()
+        if windows > self.rx_mark[1]:
+            self.gen.record_rx(now, busy - self.rx_mark[0], windows - self.rx_mark[1])
+        self.rx_mark = (busy, windows)
+
+    def _run(self):
+        end = int(self.duration_s * 1e9)
         try:
-            target()
-            with self.lock:
-                self.state = 'stopped' if self.stop_event.is_set() else 'completed'
+            while not self.stop_event.is_set():
+                now = self._now_ns()
+                with self.cond:
+                    self.gen.generate_until(min(now, end))
+                    self._sample_rx(min(now, end - 1))
+                    radio = self.radio_state()
+                    if not radio.get('running') or not radio.get('ready'):
+                        self.error = self.error or 'Radio fermata: generatore interrotto'
+                        break
+                    self.cond.notify_all()
+                if now >= end:
+                    break
+                self.stop_event.wait(.02)
         except Exception as exc:
             with self.lock:
                 self.error = str(exc)
-                self.state = 'error'
         finally:
             with self.cond:
-                if self.hw_active:
-                    self.hw_active = False
-                    while self.hw_queue:
-                        self._hw_mark(self.hw_queue.popleft(), 'not_sent')
+                self.active = False
+                self.gen.flush('not_sent')
                 self.cond.notify_all()
-                if self.error and self.state != 'error':
-                    self.state = 'error'
-
-    def _enqueue_hw(self, frame):
-        item = HardwareItem(frame, self.sim.epoch + frame.tx_start_ns / 1e9)
-        if frame.collided and self.config['hw_collision_policy'] == 'skip':
-            self._hw_mark(item, 'skipped_collision')
-            return
-        self.hw_queue.append(item)
-        self.cond.notify_all()
-
-    def _run_batch(self):
-        end = int(self.duration_s * 1e9)
-        step = 250_000_000
-        t = 0
-        while t < end and not self.stop_event.is_set():
-            t = min(end, t + step)
-            with self.lock:
-                self.sim.advance(t)
-        with self.lock:
-            self.sim.finish(min(t, end))
-
-    def _run_paced(self):
-        sim = self.sim
-        end = int(self.duration_s * 1e9)
-        hardware = self.mode == 'hardware'
-        # Hardware needs frames queued before they are due; display does not.
-        lookahead = 100_000_000 if hardware else 0
-        synth = None if hardware else Synthesizer(self.phy, self.config, sim.stations, self.config['seed'])
-        rendered = 0
-        pending = collections.deque()
-        if synth is not None:
-            sim.on_scheduled = pending.append
-        start = time.monotonic()
-        while not self.stop_event.is_set():
-            now = int((time.monotonic() - start) * 1e9)
-            if now >= end:
-                break
-            with self.lock:
-                sim.advance(min(end, now + lookahead))
-                sim.clock_ns = now
-                if hardware:
-                    radio = self.radio_state()
-                    if not radio.get('running') or not radio.get('ready'):
-                        self.error = 'Radio fermata: trasmissione hardware interrotta'
-                        break
-            if synth is not None:
-                if now - rendered > 1_000_000_000:
-                    rendered = now - BIN_NS
-                while rendered + BIN_NS <= now:
-                    window = [f for f in pending if f.tx_start_ns < rendered + BIN_NS]
-                    iq = synth.render(window, rendered, rendered + BIN_NS)
-                    while pending and pending[0].tx_end_ns <= rendered + BIN_NS:
-                        pending.popleft()
-                    with self.lock:
-                        for i in range(0, len(iq), 65536):
-                            self.monitor.feed(iq[i:i + 65536], SAMPLE_RATE, None, False,
-                                              time.monotonic(), self.frequency)
-                    self.synthetic_meter.feed(iq, SAMPLE_RATE, source='synthetic')
-                    rendered += BIN_NS
-            self.stop_event.wait(.05)
-        with self.lock:
-            stopped_at = min(end, int((time.monotonic() - start) * 1e9))
-            sim.clock_ns = None
-            # Frames already handed to the scheduler beyond the stop time remain scheduled.
-            sim.finish(max(sim.now, stopped_at) if stopped_at < end else end)
+                self.state = 'error' if self.error else 'stopped' if self.stop_event.is_set() else 'completed'
 
     def stop(self):
         self.stop_event.set()
@@ -1573,98 +1330,51 @@ class TrafficController:
             self.thread.join(timeout=10)
 
     # -- reporting ----------------------------------------------------------------
-    def snapshot(self, source='auto'):
+    def snapshot(self):
         with self.lock:
-            sim = self.sim
-            summary = sim.summary() if sim else None
-            stations = sim.station_rows() if sim else []
-            series = sim.series_rows(600) if sim else []
+            gen = self.gen
             radio = self.radio_state()
-            hw = dict(self.hw_limits)
-            hw['refusal'] = self.hardware_refusal()
-            hw['active'] = self.hw_active
-            hw['acknowledge'] = HW_ACK
-            hw['queued'] = len(self.hw_queue)
-            counts = dict(self.hw_stats)
-            transmitted = counts.get('transmitted', 0)
-            hw['counts'] = counts
-            hw['mean_lateness_ms'] = self.hw_late_sum / transmitted if transmitted else None
-            hw['max_lateness_ms'] = self.hw_late_max if transmitted else None
+            limits = dict(self.limits, refusal=self.refusal(), acknowledge=HW_ACK, active=self.active)
             measured = self.rx_meter.snapshot()
             if measured is not None and (radio.get('demo') or measured['source'] == 'demo'):
                 measured['source'] = 'demo'
-            use_rx = source == 'rx' or (source == 'auto' and self.mode == 'hardware')
-            spectrum, spectrum_source = None, 'rx' if use_rx else 'synthetic'
-            if use_rx and self.rx_spectrum is not None:
-                spectrum = self.rx_spectrum()
-            elif not use_rx:
-                latest = self.monitor.snapshot()['latest']
-                spectrum = latest['spectrum'] if latest else None
-                if latest is not None:
-                    spectrum = dict(spectrum, age_s=latest['age_s'])
-            elapsed = (time.monotonic() - self.started_mono) if self.started_mono and self.running() else None
-            progress = (summary['simulated_s'] / self.duration_s) if summary and self.duration_s else 0
-            return {'mode': self.mode, 'state': self.state, 'running': self.running(),
-                    'error': self.error, 'config': self.config, 'duration_s': self.duration_s,
-                    'progress': min(1., progress), 'wall_elapsed_s': elapsed,
+            summary = gen.summary() if gen else None
+            return {'state': self.state, 'running': self.running(), 'error': self.error,
+                    'config': self.config, 'duration_s': self.duration_s,
+                    'progress': min(1., summary['elapsed_s'] / self.duration_s) if summary and self.duration_s else 0,
                     'trace': self.trace.summary if self.trace else None,
-                    'summary': summary, 'stations': stations, 'series': series,
-                    'hardware': hw, 'radio': {k: radio.get(k) for k in ('running', 'ready', 'demo', 'mode')},
-                    'occupancy': {'synthetic': self.synthetic_meter.snapshot() if self.mode == 'realtime' else None,
-                                  'measured': measured},
-                    'spectrum': spectrum, 'spectrum_source': spectrum_source,
+                    'summary': summary, 'stations': gen.station_rows() if gen else [],
+                    'series': gen.series_rows(600) if gen else [],
+                    'limits': limits, 'radio': {k: radio.get(k) for k in ('running', 'ready', 'demo', 'mode')},
+                    'measured': measured,
+                    'spectrum': self.rx_spectrum() if self.rx_spectrum is not None else None,
                     'run_id': self.run_id, 'encodings': list(zip(ENCODING_LABELS, MBPS)),
-                    'edca': {ac: {'aifsn': v[0], 'cwmin': v[1], 'cwmax': v[2],
-                                  'aifs_us': (SIFS_NS + v[0] * SLOT_NS) / 1000} for ac, v in EDCA.items()}}
+                    'ac_order': list(AC_RANK)}
 
-    def waterfall(self, after=0, source='synthetic'):
-        if source == 'rx' and self.rx_waterfall is not None:
-            data = self.rx_waterfall(after)
-        else:
-            with self.lock:
-                data = self.monitor.waterfall_snapshot(after)
-        data['source'] = source
-        return data
+    def waterfall(self, after=0):
+        if self.rx_waterfall is None:
+            return {'epoch': 0, 'latest_seq': 0, 'center_hz': None, 'sample_rate_hz': None,
+                    'offset_db': -160., 'step_db': .5, 'rows': []}
+        return self.rx_waterfall(after)
 
     def export(self, kind):
         with self.lock:
-            sim = self.sim
-            if sim is None:
+            gen = self.gen
+            if gen is None:
                 raise ValueError('Nessuna sessione da esportare')
             if self.running() and kind.endswith('.pcap'):
-                raise ValueError('Fermare la sessione prima di esportare il PCAP')
-            if kind in ('generated.pcap', 'scheduled.pcap', 'transmitted.pcap'):
-                return pcap_bytes(sim, self.phy, kind.split('.')[0], self.frequency), 'application/vnd.tcpdump.pcap'
+                raise ValueError('Fermare il generatore prima di esportare il PCAP')
+            if kind in ('generated.pcap', 'transmitted.pcap'):
+                return pcap_bytes(gen, self.phy, kind.split('.')[0], self.frequency), 'application/vnd.tcpdump.pcap'
             if kind == 'stations.csv':
-                return stations_csv(sim), 'text/csv; charset=utf-8'
+                return stations_csv(gen), 'text/csv; charset=utf-8'
             if kind == 'frames.csv':
-                return frames_csv(sim), 'text/csv; charset=utf-8'
+                return frames_csv(gen), 'text/csv; charset=utf-8'
             if kind == 'timeseries.csv':
-                return series_csv(sim), 'text/csv; charset=utf-8'
+                return series_csv(gen), 'text/csv; charset=utf-8'
             if kind == 'summary.json':
-                body = {'mode': self.mode, 'state': self.state, 'config': self.config,
-                        'summary': sim.summary(), 'hardware': dict(self.hw_stats),
-                        'measured_occupancy': self.rx_meter.snapshot(),
+                body = {'state': self.state, 'duration_s': self.duration_s, 'config': self.config,
+                        'summary': gen.summary(), 'measured_occupancy': self.rx_meter.snapshot(),
                         'trace': self.trace.summary if self.trace else None}
                 return json.dumps(body, indent=2).encode(), 'application/json'
         raise ValueError('Esportazione sconosciuta')
-
-
-def run_headless(config_path, out_dir, phy, trace_path=None, duration=None, frequency=5860e6):
-    """Offline batch simulation from a JSON configuration; no radio is opened."""
-    config = json.loads(Path(config_path).read_text()) if config_path else {}
-    trace = Trace(Path(trace_path).read_bytes(), Path(trace_path).name) if trace_path else None
-    if duration is not None:
-        config['duration_s'] = duration
-    config = validate_config(config, trace)
-    sim = Simulation(config, trace)
-    sim.finish(int(config['duration_s'] * 1e9))
-    out = Path(out_dir)
-    out.mkdir(parents=True, exist_ok=True)
-    (out / 'summary.json').write_text(json.dumps({'config': config, 'summary': sim.summary()}, indent=2))
-    (out / 'stations.csv').write_bytes(stations_csv(sim))
-    (out / 'frames.csv').write_bytes(frames_csv(sim))
-    (out / 'timeseries.csv').write_bytes(series_csv(sim))
-    for which in ('generated', 'scheduled'):
-        (out / f'{which}.pcap').write_bytes(pcap_bytes(sim, phy, which, frequency))
-    return sim.summary()

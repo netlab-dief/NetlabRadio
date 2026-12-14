@@ -20,7 +20,7 @@ details{margin-top:8px}pre{font:11px ui-monospace,monospace;background:#fafafa;b
 .spectrogram-window{position:fixed;inset:0;width:min(1150px,96vw);height:min(780px,94vh);padding:18px;border:1px solid #32455f;border-radius:14px;background:#0b1220;color:#dbe7f7;box-shadow:0 24px 90px #0009;resize:both;overflow:auto}
 .spectrogram-window::backdrop{background:#02071299;backdrop-filter:blur(4px)}.spectrogram-window h2{font-size:18px;margin:0 auto 0 0}.spectrogram-window .toolbar{padding-bottom:14px}.spectrogram-window button,.spectrogram-window select,.spectrogram-window input[type=number]{background:#17243a;color:#e0ecff;border-color:#3b506d}.spectrogram-window input[type=number]{width:72px}.spectrogram-window .plot-tools{flex-wrap:wrap;gap:12px}.spectrogram-window .scene{height:calc(100% - 190px);min-height:240px;margin-top:12px}.spectrogram-window canvas{touch-action:none;cursor:grab}.spectrogram-window canvas:active{cursor:grabbing}.spectrogram-window p{font-size:12px;color:#a6bbd6;line-height:1.6;margin:8px 0}.spectrogram-window .color-key,.spectrogram-window .plot-tools span{color:#b8cbe3}
 .tabs{display:flex;gap:4px;border-bottom:1px solid #b8b8b8;margin:0 0 12px}.tabs button{border-radius:5px 5px 0 0;border-bottom:none;background:#e3e3e3;padding:6px 14px}.tabs button[aria-selected=true]{background:#fff;font-weight:600;position:relative;top:1px}
-.tg-banner{padding:8px 12px;border-radius:5px;margin:0 0 10px;font-weight:600}.tg-banner.sim{background:#fff0bd;color:#5c4500}.tg-banner.hw{background:#ffd2d2;color:#7a0d0d;border:1px solid #d77}
+.tg-banner{padding:8px 12px;border-radius:5px;margin:0 0 10px;font-weight:600}.tg-banner.idle{background:#e3e3e3;color:#333}.tg-warn{color:#8a3b00;font-weight:600}.tg-banner.hw{background:#ffd2d2;color:#7a0d0d;border:1px solid #d77}
 .tg h2{font-size:15px;margin:18px 0 8px;border-top:1px solid #bbb;padding-top:10px}.tg .combo-row label{width:auto}.tg input[type=number]{width:90px}.tg input[type=text]{background:#fff;border:1px solid #b8b8b8;border-radius:4px;padding:4px 6px}
 .tg-table{overflow-x:auto;background:#fff;border:1px solid #ccc;border-radius:4px;max-height:420px;overflow-y:auto}.tg-table table{border-collapse:collapse;font-size:12px;width:100%}.tg-table th,.tg-table td{border-bottom:1px solid #e4e4e4;padding:3px 5px;text-align:left;white-space:nowrap}.tg-table th{background:#f3f3f3;position:sticky;top:0}.tg-table td.n{text-align:right;font-variant-numeric:tabular-nums}.tg-table input,.tg-table select{padding:2px 4px;font-size:12px}.tg-table input[type=number]{width:70px}.tg-table input.mac{width:130px}
 .tg-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:8px}.tg-card{background:#fff;border:1px solid #ccc;border-radius:5px;padding:8px 10px;font-variant-numeric:tabular-nums}.tg-card h3{font-size:12px;margin:0 0 4px;color:#444;text-transform:uppercase;letter-spacing:.03em}.tg-card .big{font-size:22px;font-weight:600}.tg-card p{margin:3px 0 0;font-size:11px;color:#555;line-height:1.5}
@@ -67,60 +67,56 @@ details{margin-top:8px}pre{font:11px ui-monospace,monospace;background:#fafafa;b
 <details><summary>Log</summary><pre id="logs"></pre></details>
 </div>
 <section id="tab_traffic" class="tg" role="tabpanel" aria-labelledby="tab_btn_traffic" hidden>
-<div id="tg_banner" class="tg-banner sim">SIMULAZIONE OFFLINE · nessuna trasmissione RF</div>
-<p class="signal-note">Stazioni ITS virtuali indipendenti (MAC e Station ID univoci) generano frame IEEE 802.11p validi: QoS Data OCB → LLC/SNAP → GeoNetworking SHB → BTP-B → CAM o payload. Un simulatore EDCA a eventi discreti assegna l’accesso al canale. <b>Generati</b> = prodotti dai processi di traffico; <b>schedulati</b> = con istante di trasmissione assegnato dal simulatore (incluse collisioni simulate); <b>trasmessi</b> = burst accettati da UHD con BURST_ACK (solo modalità hardware); <b>occupazione RF misurata</b> = rilevazione di energia sugli IQ ricevuti dal B200. Nessuna logica DCC.</p>
+<div id="tg_banner" class="tg-banner idle">GENERATORE FERMO · nessuna trasmissione</div>
+<p class="signal-note">Stazioni ITS virtuali indipendenti (MAC e Station ID univoci) generano frame IEEE 802.11p validi — QoS Data OCB → LLC/SNAP → GeoNetworking SHB → BTP-B → CAM o payload — che il B200 trasmette. Ogni frame parte nell’istante in cui è generato; se la radio è occupata attende, e tra i frame in attesa passano prima AC_VO, poi AC_VI, AC_BE, AC_BK. <b>Generati</b> = prodotti dalle stazioni; <b>trasmessi</b> = burst accettati da UHD con BURST_ACK; <b>scartati</b> = coda piena, attesa oltre il massimo, rifiutati da una salvaguardia o non inviati a fine sessione; <b>occupazione RF misurata</b> = rilevazione di energia sugli IQ ricevuti. Nessuna logica DCC.</p>
 <h2>Stazioni virtuali</h2>
-<div class="combo-row"><label>Prefisso MAC <input id="tg_mac_prefix" type="text" size="9" value="02:11:00"></label><label>Station ID base <input id="tg_station_id_base" type="number" min="0" step="1"></label><label>Seed <input id="tg_seed" type="number" min="0" step="1"></label><label>Coda max <input id="tg_queue_limit" type="number" min="1" max="1024" step="1"></label><label>T_CheckCamGen (ms) <input id="tg_cam_check_ms" type="number" min="10" max="100" step="10"></label></div>
+<div class="combo-row"><label>Prefisso MAC <input id="tg_mac_prefix" type="text" size="9" value="02:11:00"></label><label>Station ID base <input id="tg_station_id_base" type="number" min="0" step="1"></label><label>Seed <input id="tg_seed" type="number" min="0" step="1"></label><label>Coda max per stazione <input id="tg_queue_limit" type="number" min="1" max="1024" step="1"></label><label>T_CheckCamGen (ms) <input id="tg_cam_check_ms" type="number" min="10" max="100" step="10"></label></div>
 <div class="tg-table"><table><thead><tr><th>Nome</th><th>N</th><th>Messaggio</th><th>Modello</th><th>Freq. (Hz)</th><th>Jitter</th><th>Dim. min (B)</th><th>Dim. max (B)</th><th>PHY</th><th>AC</th><th>Tipo ITS-S</th><th>Vel. (m/s)</th><th>Porta BTP</th><th>Sorgente trace</th><th>MAC fisso</th><th></th></tr></thead><tbody id="tg_groups"></tbody></table></div>
 <div class="combo-row"><button id="tg_add_group">Aggiungi gruppo</button><span id="tg_group_total" class="signal-note"></span></div>
-<p class="signal-note">MAC = prefisso + indice stazione (locally administered, unicast); Station ID = base + indice. Freq./jitter valgono per i modelli periodico, jitter e Poisson; il modello “CAM ETSI” genera secondo le regole di EN 302 637-2 (variazioni di heading &gt;4°, posizione &gt;4 m, velocità &gt;0,5 m/s; intervallo 100–1000 ms, T_GenCamDcc fisso a 100 ms, senza DCC). Dimensioni = payload BTP dei messaggi generici (0–1448 B); le CAM hanno la dimensione della loro codifica UPER. Porta BTP 0 = automatica (2001 per CAM, 65000 per payload generici).</p>
-<h2>Profilo di traffico e carico (simulazione offline)</h2>
-<div class="combo-row"><label>Durata (s) <input id="tg_duration" type="number" min="0.1" max="3600" step="any"></label><label>Carico <select id="tg_wl_kind"><option value="static">Statico</option><option value="step">A gradini</option><option value="ramp">Rampa</option></select></label><label>Agisce su <select id="tg_wl_target"><option value="rate">Frequenza (moltiplicatore)</option><option value="stations">Stazioni attive (frazione)</option></select></label></div>
+<p class="signal-note">MAC = prefisso + indice stazione (locally administered, unicast); Station ID = base + indice. Freq./jitter valgono per i modelli periodico, jitter e Poisson; il modello “CAM ETSI” genera secondo EN 302 637-2 (variazioni di heading &gt;4°, posizione &gt;4 m, velocità &gt;0,5 m/s; intervallo 100–1000 ms, T_GenCamDcc fisso a 100 ms, senza DCC). Dimensioni = payload BTP dei messaggi generici (0–1448 B); le CAM hanno la dimensione della loro codifica UPER. Porta BTP 0 = automatica (2001 per CAM, 65000 per payload generici).</p>
+<h2>Profilo di carico</h2>
+<div class="combo-row"><label>Carico <select id="tg_wl_kind"><option value="static">Statico</option><option value="step">A gradini</option><option value="ramp">Rampa</option></select></label><label>Agisce su <select id="tg_wl_target"><option value="rate">Frequenza (moltiplicatore)</option><option value="stations">Stazioni attive (frazione)</option></select></label></div>
 <div class="combo-row" id="tg_wl_step_row"><label>Gradini tempo_s:livello <input id="tg_wl_steps" type="text" size="40" value="0:0.25, 10:0.5, 20:1"></label></div>
 <div class="combo-row" id="tg_wl_ramp_row"><label>Livello iniziale <input id="tg_wl_start" type="number" step="any"></label><label>finale <input id="tg_wl_end" type="number" step="any"></label><label>in (s) <input id="tg_wl_ramp" type="number" min="0.1" step="any"></label></div>
-<div class="combo-row"><label><input id="tg_eifs" type="checkbox">EIFS dopo collisione</label><label>Rumore sintetico (dBFS) <input id="tg_noise" type="number" min="-120" max="-20" step="1"></label><label>Dispersione livelli stazioni (dB) <input id="tg_spread" type="number" min="0" max="60" step="1"></label></div>
-<p class="signal-note">Il carico a gradini/rampa è disponibile solo in simulazione offline (tempo reale o batch). Con “Frequenza” il livello moltiplica le frequenze dei modelli periodico/jitter/Poisson (non le CAM ETSI, governate dalla dinamica); con “Stazioni attive” il livello 0–1 indica la frazione di stazioni che generano traffico.</p>
+<p class="signal-note">Con “Frequenza” il livello moltiplica le frequenze dei modelli periodico/jitter/Poisson (non le CAM ETSI, governate dalla dinamica); con “Stazioni attive” il livello 0–1 è la frazione di stazioni che generano traffico. I tempi partono dall’avvio del generatore.</p>
 <h2>Replay PCAP</h2>
 <div class="combo-row"><input id="tg_trace_file" type="file" accept=".pcap,.pcapng,.cap"><button id="tg_trace_upload">Carica trace</button><button id="tg_trace_groups" disabled>Crea stazioni dal trace</button><label>Velocità <input id="tg_trace_speed" type="number" min="0.01" max="100" step="any"></label><label><input id="tg_trace_loop" type="checkbox">Ripeti</label></div>
 <p id="tg_trace_summary" class="signal-note">Nessun trace caricato. Formati: PCAP o pcapng con link-type Radiotap (127), 802.11 (105) o Ethernet con GeoNetworking (EtherType 0x8947). Si riproducono solo frame DATA non cifrati; MAC header e FCS vengono ricostruiti.</p>
-<h2>Esecuzione</h2>
-<div class="combo-row"><button id="tg_apply">Applica configurazione</button><button id="tg_run_rt">Avvia simulazione in tempo reale</button><button id="tg_run_batch">Simulazione batch (veloce)</button><button id="tg_stop">Ferma</button><progress id="tg_progress" max="1" value="0"></progress><span id="tg_status" class="metric">Inattivo</span></div>
+<h2>Trasmissione</h2>
+<p class="signal-note">Collegare il B200 solo via cavo e attenuatori (o in camera schermata) al dispositivo sotto test; non trasmettere in aria. Requisiti: radio avviata nella scheda Modem in modalità tx/trx a 10 MS/s, tx_gain entro il limite, conferma e durata limitata.</p>
+<div class="combo-row"><label><input id="tg_ack" type="checkbox">Confermo: setup RF isolato (cablato/schermato) con attenuazione adeguata, nessuna emissione in aria</label></div>
+<div class="combo-row"><label>Durata (s) <input id="tg_duration" type="number" min="0.1" step="any" value="10"></label><label>Attesa max in coda (ms) <input id="tg_max_wait" type="number" min="1" max="10000" step="1"></label><button id="tg_start" disabled>Avvia generatore</button><button id="tg_stop">Ferma</button><progress id="tg_progress" max="1" value="0"></progress><span id="tg_status" class="metric">Fermo</span></div>
+<p id="tg_refusal" class="signal-note"></p>
 <div id="tg_error" class="error" role="alert"></div>
-<details id="tg_hw_details"><summary>Trasmissione hardware B200 — solo banco RF isolato e attenuato</summary>
-<p class="signal-note">Nessuna trasmissione finché non viene armata qui. Richiede la radio avviata nella scheda Modem in modalità tx/trx a 10 MS/s, tx_gain entro il limite, conferma esplicita e durata limitata. Collegare il B200 solo via cavo e attenuatori (o in camera schermata) al dispositivo sotto test; non trasmettere in aria. I frame vengono inviati in sequenza da un’unica radio: vedere i limiti sotto.</p>
-<p id="tg_hw_info" class="signal-note"></p>
-<div class="combo-row"><label><input id="tg_hw_ack" type="checkbox">Confermo: setup RF isolato (cablato/schermato) con attenuazione adeguata, nessuna emissione in aria</label></div>
-<div class="combo-row"><label>Durata (s) <input id="tg_hw_duration" type="number" min="0.1" step="any" value="10"></label><label>Frame in collisione simulata <select id="tg_hw_policy"><option value="skip">Non trasmettere</option><option value="serialize">Trasmetti in sequenza</option></select></label><label>Ritardo max (ms) <input id="tg_hw_late" type="number" min="1" max="1000" step="1"></label><button id="tg_run_hw" disabled>Avvia trasmissione hardware</button></div>
-</details>
 <h2>Statistiche</h2>
 <div class="tg-cards">
-<div class="tg-card"><h3>Generati</h3><div class="big" id="tg_c_gen">0</div><p id="tg_c_gen_d">Frame prodotti dai processi di traffico.</p></div>
-<div class="tg-card"><h3>Schedulati (EDCA simulato)</h3><div class="big" id="tg_c_sched">0</div><p id="tg_c_sched_d">Frame con istante di inizio trasmissione nel simulatore.</p></div>
-<div class="tg-card"><h3>Trasmessi (UHD + BURST_ACK)</h3><div class="big" id="tg_c_tx">—</div><p id="tg_c_tx_d">Solo in modalità hardware.</p></div>
-<div class="tg-card"><h3>Occupazione del canale</h3><div class="big" id="tg_c_cbr">—</div><p id="tg_c_cbr_d">Stima dal simulatore EDCA.</p></div>
+<div class="tg-card"><h3>Generati</h3><div class="big" id="tg_c_gen">0</div><p id="tg_c_gen_d">Frame prodotti dalle stazioni virtuali.</p></div>
+<div class="tg-card"><h3>Trasmessi (UHD + BURST_ACK)</h3><div class="big" id="tg_c_tx">0</div><p id="tg_c_tx_d">Burst confermati dalla radio.</p></div>
+<div class="tg-card"><h3>Scartati</h3><div class="big" id="tg_c_drop">0</div><p id="tg_c_drop_d">Coda piena, attesa oltre il massimo, rifiutati, non inviati.</p></div>
+<div class="tg-card"><h3>Occupazione del canale</h3><div class="big" id="tg_c_occ">—</div><p id="tg_c_occ_d">Airtime dei burst trasmessi.</p></div>
 </div>
 <p id="tg_metrics" class="signal-note"></p>
-<div class="plot-box"><canvas id="tg_rate_chart" aria-label="Frequenza aggregata di generazione e di scheduling nel tempo"></canvas></div>
-<div class="plot-box"><canvas id="tg_cbr_chart" aria-label="Occupazione del canale simulata e carico offerto nel tempo"></canvas></div>
-<h2>Spettro e waterfall</h2>
-<div class="plot-tools"><label for="tg_spec_source">Sorgente:</label><select id="tg_spec_source"><option value="auto">Automatica</option><option value="synthetic">Baseband sintetica (simulazione)</option><option value="rx">IQ ricevuti dal B200 (misura)</option></select><label for="tg_wf_seconds">Durata:</label><select id="tg_wf_seconds"><option value="5">5 s</option><option value="10" selected>10 s</option><option value="30">30 s</option></select><label>Min dBFS/bin <input id="tg_wf_min" type="number" value="-110" step="5"></label><label>Max <input id="tg_wf_max" type="number" value="-30" step="5"></label><span id="tg_spec_status"></span></div>
-<div class="plot-box"><canvas id="tg_spectrum" aria-label="Spettro del traffico generato"></canvas></div>
-<div class="plot-box waterfall-box"><canvas id="tg_waterfall" aria-label="Waterfall del traffico generato"></canvas></div>
+<div class="plot-box"><canvas id="tg_rate_chart" aria-label="Frequenza di generazione, trasmissione e scarto nel tempo"></canvas></div>
+<div class="plot-box"><canvas id="tg_occ_chart" aria-label="Occupazione da airtime trasmesso e occupazione RF misurata nel tempo"></canvas></div>
+<h2>Spettro e waterfall (IQ ricevuti dal B200)</h2>
+<div class="plot-tools"><label for="tg_wf_seconds">Durata:</label><select id="tg_wf_seconds"><option value="5">5 s</option><option value="10" selected>10 s</option><option value="30">30 s</option></select><label>Min dBFS/bin <input id="tg_wf_min" type="number" value="-110" step="5"></label><label>Max <input id="tg_wf_max" type="number" value="-30" step="5"></label><span id="tg_spec_status"></span></div>
+<div class="plot-box"><canvas id="tg_spectrum" aria-label="Spettro degli IQ ricevuti"></canvas></div>
+<div class="plot-box waterfall-box"><canvas id="tg_waterfall" aria-label="Waterfall degli IQ ricevuti"></canvas></div>
 <div class="color-key"><span id="tg_wf_low">−110 dBFS/bin</span><div class="color-gradient" aria-hidden="true"></div><span id="tg_wf_high">−30 dBFS/bin</span></div>
-<p id="tg_spec_note" class="signal-note"></p>
+<p class="signal-note">Stessa FFT della scheda Modem: mostra qualunque segnale presente sull’ingresso RX (livelli digitali, non dBm calibrati). Per vedere il traffico trasmesso serve un percorso RF dal TX all’RX, con attenuazione adeguata. In modalità solo TX non ci sono campioni ricevuti.</p>
 <h2>Statistiche per stazione</h2>
-<div class="tg-table"><table><thead><tr><th>#</th><th>Gruppo</th><th>MAC</th><th>Station ID</th><th>Msg / modello</th><th>AC</th><th>PHY</th><th>Generati</th><th>Schedulati</th><th>Collisi</th><th>Scartati</th><th>Trasmessi</th><th>f gen (Hz)</th><th>PSDU medio (B)</th><th>Ritardo accesso medio / p95 (ms)</th><th>Airtime (s)</th></tr></thead><tbody id="tg_stations"></tbody></table></div>
+<div class="tg-table"><table><thead><tr><th>#</th><th>Gruppo</th><th>MAC</th><th>Station ID</th><th>Msg / modello</th><th>AC</th><th>PHY</th><th>Generati</th><th>Trasmessi</th><th>Scartati</th><th>In coda</th><th>f gen (Hz)</th><th>f TX (Hz)</th><th>PSDU medio (B)</th><th>Ritardo TX medio / p95 (ms)</th><th>Airtime (s)</th></tr></thead><tbody id="tg_stations"></tbody></table></div>
 <h2>Esportazione</h2>
-<div class="combo-row"><button data-export="scheduled.pcap">PCAP schedulati</button><button data-export="generated.pcap">PCAP generati</button><button data-export="transmitted.pcap">PCAP trasmessi (HW)</button><button data-export="stations.csv">CSV stazioni</button><button data-export="frames.csv">CSV frame</button><button data-export="timeseries.csv">CSV serie temporali</button><button data-export="summary.json">Riepilogo JSON</button></div>
-<p class="signal-note">PCAP con Radiotap (FCS incluso, 10 MHz half-rate) leggibili in Wireshark. “Schedulati” usa l’istante di inizio trasmissione simulato e include i frame in collisione; “generati” usa l’istante di generazione; “trasmessi” l’ora host di invio dei burst confermati.</p>
+<div class="combo-row"><button data-export="transmitted.pcap">PCAP trasmessi</button><button data-export="generated.pcap">PCAP generati</button><button data-export="stations.csv">CSV stazioni</button><button data-export="frames.csv">CSV frame</button><button data-export="timeseries.csv">CSV serie temporali</button><button data-export="summary.json">Riepilogo JSON</button></div>
+<p class="signal-note">PCAP con Radiotap (FCS incluso, 10 MHz half-rate) leggibili in Wireshark. “Trasmessi” usa l’ora host di invio di ogni burst confermato; “generati” l’istante di generazione, inclusi i frame scartati. Esportare il PCAP dopo aver fermato il generatore.</p>
 <h2>Limiti</h2>
 <ul>
-<li>Un solo SDR con una sola catena TX: le stazioni virtuali non sono radio indipendenti. Trasmissioni simultanee e collisioni esistono solo nel simulatore; in hardware i burst sono serializzati e i frame in collisione simulata vengono omessi o inviati in sequenza.</li>
-<li>Il simulatore assume un unico dominio di collisione con carrier sensing ideale: nessuna propagazione, path loss, fading, effetto cattura, terminali nascosti o esposti.</li>
-<li>Il sensing di canale delle stazioni virtuali è simulato; la radio reale non esegue CCA prima di trasmettere e non rileva altri dispositivi.</li>
-<li>In hardware la temporizzazione dipende dall’host (USB, scheduler, attesa del BURST_ACK): il ritardo rispetto all’istante schedulato è riportato per ogni burst.</li>
-<li>Occupazione misurata = rilevazione di energia non calibrata: include qualunque segnale e dipende da guadagno e soglia.</li>
-<li>Spettro in simulazione = forme d’onda rappresentative per (lunghezza, MCS) con livelli e rumore sintetici, mai trasmesse.</li>
+<li>Un solo SDR con una sola catena TX: le stazioni virtuali non sono radio indipendenti. Condividono oscillatore, potenza e porta d’antenna; un ricevitore vede un solo trasmettitore con molti indirizzi MAC.</li>
+<li>I burst partono uno alla volta: non esistono trasmissioni simultanee né collisioni reali tra stazioni virtuali.</li>
+<li>Nessun accesso al canale 802.11 (CCA, AIFS, backoff): la radio non ascolta il canale prima di trasmettere e non reagisce ad altri dispositivi. La priorità AC ordina solo i frame in attesa.</li>
+<li>Nessuna propagazione, posizione reale o terminale nascosto: la geometria esiste solo nel contenuto delle CAM.</li>
+<li>Temporizzazione decisa dall’host (USB, scheduler, attesa del BURST_ACK): il ritardo tra generazione e invio è riportato per ogni frame; il tasso massimo di burst dipende dal sistema.</li>
+<li>Occupazione misurata = rilevazione di energia non calibrata sugli IQ ricevuti: include qualunque segnale e dipende da guadagno e soglia.</li>
 </ul>
 </section>
 </main>
@@ -458,7 +454,7 @@ for(const id of ['show_waterfall','waterfall_freeze','waterfall_seconds','waterf
 <script>
 'use strict';
 // IEEE 802.11p Traffic Generator tab. Reuses chartFrame/waterfallColor from the modem tab.
-const TG={state:null,busy:false,filled:false,wf:{rows:[],epoch:null,cursor:0,source:null,center:null,rate:null},wfBusy:false,uiError:''};
+const TG={state:null,busy:false,filled:false,wf:{rows:[],epoch:null,cursor:0,center:null,rate:null},wfBusy:false,uiError:''};
 const TG_MESSAGES=[['cam','CAM sintetico'],['generic','GN/BTP generico'],['pcap','MSDU da PCAP']];
 const TG_MODELS=[['etsi_cam','CAM ETSI (dinamica)'],['periodic','Periodico'],['jitter','Periodico + jitter'],['poisson','Casuale (Poisson)'],['trace','Trace PCAP']];
 const TG_ACS=['AC_VO','AC_VI','AC_BE','AC_BK'];
@@ -490,39 +486,32 @@ function tgTotal(){try{const n=tgReadGroups().reduce((a,g)=>a+g.count,0);$('tg_g
 function tgFill(cfg){
  const set=(id,v)=>{$(id).value=v;};
  set('tg_mac_prefix',cfg.mac_prefix);set('tg_station_id_base',cfg.station_id_base);set('tg_seed',cfg.seed);set('tg_queue_limit',cfg.queue_limit);set('tg_cam_check_ms',cfg.cam_check_ms);
- set('tg_duration',cfg.duration_s);set('tg_wl_kind',cfg.workload.kind);set('tg_wl_target',cfg.workload.target);
+ set('tg_wl_kind',cfg.workload.kind);set('tg_wl_target',cfg.workload.target);
  $('tg_wl_steps').value=cfg.workload.steps.map(([t,l])=>`${t}:${l}`).join(', ');
  set('tg_wl_start',cfg.workload.start);set('tg_wl_end',cfg.workload.end);set('tg_wl_ramp',cfg.workload.ramp_s);
- $('tg_eifs').checked=cfg.eifs_after_collision;set('tg_noise',cfg.synthetic_noise_dbfs);set('tg_spread',cfg.synthetic_level_spread_db);
- set('tg_trace_speed',cfg.trace_speed);$('tg_trace_loop').checked=cfg.trace_loop;set('tg_hw_policy',cfg.hw_collision_policy);set('tg_hw_late',cfg.hw_max_late_ms);
+ set('tg_trace_speed',cfg.trace_speed);$('tg_trace_loop').checked=cfg.trace_loop;set('tg_max_wait',cfg.max_wait_ms);
  $('tg_groups').replaceChildren(...cfg.groups.map(tgGroupRow));tgTotal();tgWorkloadRows();
 }
 function tgWorkloadRows(){const k=$('tg_wl_kind').value;$('tg_wl_step_row').hidden=k!=='step';$('tg_wl_ramp_row').hidden=k!=='ramp';}
 function tgConfig(){
  const n=(id,label)=>{const v=$(id).value;if(!v.trim()||!Number.isFinite(Number(v)))throw Error(`Valore numerico richiesto: ${label}`);return Number(v);};
  const steps=$('tg_wl_steps').value.split(',').filter(x=>x.trim()).map(x=>{const [t,l]=x.split(':').map(v=>Number(v.trim()));if(!Number.isFinite(t)||!Number.isFinite(l))throw Error('Gradini: formato tempo_s:livello, separati da virgole');return [t,l];});
- return {seed:n('tg_seed','seed'),duration_s:n('tg_duration','durata'),queue_limit:n('tg_queue_limit','coda max'),eifs_after_collision:$('tg_eifs').checked,
+ return {seed:n('tg_seed','seed'),queue_limit:n('tg_queue_limit','coda max'),max_wait_ms:n('tg_max_wait','attesa max'),
   mac_prefix:$('tg_mac_prefix').value.trim(),station_id_base:n('tg_station_id_base','Station ID base'),cam_check_ms:n('tg_cam_check_ms','T_CheckCamGen'),
   workload:{kind:$('tg_wl_kind').value,target:$('tg_wl_target').value,steps:steps.length?steps:[[0,1]],start:n('tg_wl_start','livello iniziale'),end:n('tg_wl_end','livello finale'),ramp_s:n('tg_wl_ramp','durata rampa')},
-  trace_speed:n('tg_trace_speed','velocità trace'),trace_loop:$('tg_trace_loop').checked,synthetic_noise_dbfs:n('tg_noise','rumore'),synthetic_level_spread_db:n('tg_spread','dispersione'),
-  hw_collision_policy:$('tg_hw_policy').value,hw_max_late_ms:n('tg_hw_late','ritardo max'),groups:tgReadGroups()};
+  trace_speed:n('tg_trace_speed','velocità trace'),trace_loop:$('tg_trace_loop').checked,groups:tgReadGroups()};
 }
 function tgShowError(message){TG.uiError=message;$('tg_error').textContent=message||TG.state?.error||'';}
-async function tgAction(name,settings){await action(name,settings);}
-async function tgApply(){await tgAction('traffic_configure',tgConfig());}
-async function tgStart(mode,extra={}){try{await tgApply();await tgAction('traffic_start',{mode,...extra});tgShowError('');TG.wf={rows:[],epoch:null,cursor:0,source:null,center:null,rate:null};tgPoll();}catch(e){tgShowError(e.message);}}
 $('tg_add_group').onclick=()=>{$('tg_groups').append(tgGroupRow({...TG_DEFAULT_GROUP,name:`gruppo${$('tg_groups').rows.length+1}`}));tgTotal();};
 $('tg_wl_kind').onchange=tgWorkloadRows;
-$('tg_apply').onclick=async()=>{try{await tgApply();tgShowError('');}catch(e){tgShowError(e.message);}};
-$('tg_run_rt').onclick=()=>tgStart('realtime');
-$('tg_run_batch').onclick=()=>tgStart('batch');
-$('tg_stop').onclick=async()=>{try{await tgAction('traffic_stop');}catch(e){tgShowError(e.message);}};
-$('tg_hw_ack').onchange=()=>tgRender();
-$('tg_run_hw').onclick=()=>{
- if(!$('tg_hw_ack').checked)return;
- if(!confirm(`Avviare la trasmissione RF dal B200 per al massimo ${$('tg_hw_duration').value} s?\nSolo su banco isolato e attenuato.`))return;
- tgStart('hardware',{acknowledge:TG.state.hardware.acknowledge,duration_s:Number($('tg_hw_duration').value)});
+$('tg_ack').onchange=()=>tgRender();
+$('tg_start').onclick=async()=>{
+ if(!$('tg_ack').checked)return;
+ const seconds=Number($('tg_duration').value);
+ if(!confirm(`Avviare la trasmissione RF dal B200 per ${seconds} s?\nSolo su banco isolato e attenuato.`))return;
+ try{await action('traffic_configure',tgConfig());await action('traffic_start',{acknowledge:TG.state.limits.acknowledge,duration_s:seconds});tgShowError('');tgPoll();}catch(e){tgShowError(e.message);}
 };
+$('tg_stop').onclick=async()=>{try{await action('traffic_stop');}catch(e){tgShowError(e.message);}};
 $('tg_trace_upload').onclick=async()=>{
  const file=$('tg_trace_file').files[0];if(!file){tgShowError('Selezionare un file PCAP');return;}
  try{const r=await fetch('/api/traffic/trace',{method:'POST',headers:{'Content-Type':'application/octet-stream','X-Control-Token':metadata.token,'X-Trace-Name':file.name.replace(/[^\w.\-]/g,'_')},body:await file.arrayBuffer()});
@@ -542,66 +531,66 @@ document.querySelectorAll('[data-export]').forEach(button=>button.onclick=async(
 });
 function tgFmt(v,d=1){return v===null||v===undefined?'—':Number(v).toLocaleString('it-IT',{maximumFractionDigits:d,minimumFractionDigits:d});}
 function tgPct(v){return v===null||v===undefined?'—':`${(100*v).toFixed(1)} %`;}
-function tgSource(){const sel=$('tg_spec_source').value;return sel==='auto'?(TG.state?.mode==='hardware'?'rx':'synthetic'):sel;}
+function tgInt(v){return (v||0).toLocaleString('it-IT');}
 function tgRender(){
  const s=TG.state;if(!s)return;
- const hw=s.hardware,sum=s.summary,running=s.running,hwActive=s.mode==='hardware'&&running;
- $('tg_banner').className='tg-banner '+(hwActive?'hw':'sim');
- $('tg_banner').textContent=hwActive?`TRASMISSIONE HARDWARE ATTIVA dal B200 · banco RF isolato · ${tgFmt(s.wall_elapsed_s,1)} / ${tgFmt(s.duration_s,1)} s`:'SIMULAZIONE OFFLINE · nessuna trasmissione RF'+(s.mode==='hardware'?' · ultima sessione: hardware':'');
- for(const id of ['tg_run_rt','tg_run_batch','tg_apply','tg_trace_upload','tg_add_group'])$(id).disabled=running;
+ const lim=s.limits,sum=s.summary,running=s.running;
+ const elapsed=sum?sum.elapsed_s:0;
+ $('tg_banner').className='tg-banner '+(running?'hw':'idle');
+ $('tg_banner').textContent=running?`TRASMISSIONE IN CORSO dal B200 · ${tgFmt(elapsed,1)} / ${tgFmt(s.duration_s,1)} s`:
+  'GENERATORE FERMO · nessuna trasmissione'+(sum?` · ultima sessione ${({completed:'completata',stopped:'fermata',error:'interrotta'})[s.state]||s.state}: ${tgInt(sum.transmitted)} burst trasmessi`:'');
+ for(const id of ['tg_trace_upload','tg_add_group'])$(id).disabled=running;
  $('tg_stop').disabled=!running;$('tg_trace_groups').disabled=running||!s.trace;
- $('tg_run_hw').disabled=running||!!hw.refusal||!$('tg_hw_ack').checked;
- $('tg_hw_duration').max=hw.max_duration_s;
- $('tg_hw_info').textContent=`${hw.enabled?'Disponibile previa conferma':'Disabilitata (--traffic-no-hw-tx o modalità demo)'} · durata max ${hw.max_duration_s} s · tx_gain max ${hw.max_tx_gain} · max ${hw.max_frames} burst · ${hw.refusal?`Non disponibile: ${hw.refusal}`:'Pronta: la radio soddisfa i requisiti'}`;
+ $('tg_start').disabled=running||!!lim.refusal||!$('tg_ack').checked;
+ $('tg_duration').max=lim.max_duration_s;
+ $('tg_refusal').textContent=running?'':lim.refusal?`Non disponibile: ${lim.refusal}`:$('tg_ack').checked?'Pronto.':'Spuntare la conferma per abilitare l’avvio.';
+ $('tg_refusal').className='signal-note'+(lim.refusal&&!running?' tg-warn':'');
+ $('tg_refusal').title=`Limiti: durata max ${lim.max_duration_s} s · tx_gain max ${lim.max_tx_gain} · max ${lim.max_frames} burst`;
  $('tg_progress').value=s.progress||0;
- const label={idle:'Inattivo',running:'In esecuzione',completed:'Completata',stopped:'Fermata',error:'Errore'}[s.state]||s.state;
- const mode={realtime:'tempo reale',batch:'batch',hardware:'hardware'}[s.mode]||'';
- $('tg_status').textContent=`${label}${mode?` · ${mode}`:''}${sum?` · ${tgFmt(sum.simulated_s,1)} s simulati / ${tgFmt(s.duration_s,1)} s`:''}`;
+ const label={idle:'Fermo',running:'In trasmissione',completed:'Completata',stopped:'Fermata',error:'Interrotta'}[s.state]||s.state;
+ $('tg_status').textContent=`${label} · limiti: ${lim.max_duration_s} s, tx_gain ≤ ${lim.max_tx_gain}, ${tgInt(lim.max_frames)} burst`;
  $('tg_error').textContent=s.error||TG.uiError;
- const t=s.trace;$('tg_trace_summary').textContent=t?`Trace “${t.name}”: ${t.frames} frame riproducibili, ${tgFmt(t.duration_s,3)} s, ${Object.keys(t.sources).length} sorgenti, MSDU medio ${t.mean_msdu_bytes} B${Object.keys(t.skipped).length?` · scartati: ${Object.entries(t.skipped).map(([k,v])=>`${k} ${v}`).join(', ')}`:''}`:$('tg_trace_summary').textContent;
- $('tg_c_gen').textContent=sum?sum.generated.toLocaleString('it-IT'):'0';
- $('tg_c_gen_d').textContent=sum?`${tgFmt(sum.generation_rate_hz_1s,1)} frame/s nell’ultimo secondo · media ${tgFmt(sum.generation_rate_hz,1)} frame/s · ${sum.stations} stazioni`:'Frame prodotti dai processi di traffico.';
- $('tg_c_sched').textContent=sum?sum.scheduled.toLocaleString('it-IT'):'0';
- $('tg_c_sched_d').textContent=sum?`Collisioni simulate ${sum.collided} frame (${tgPct(sum.collision_ratio)}) · scartati per coda ${sum.dropped_queue} · in coda ${sum.queued} · non inviati a fine sessione ${sum.unsent_at_end}`:'Frame con istante di inizio trasmissione nel simulatore.';
- const hc=hw.counts||{};
- $('tg_c_tx').textContent=s.mode==='hardware'?(hc.transmitted||0).toLocaleString('it-IT'):'—';
- $('tg_c_tx_d').textContent=s.mode==='hardware'?`In ritardo ${hc.late||0} · omessi per collisione ${hc.skipped_collision||0} · rifiutati ${hc.refused||0} · non inviati ${hc.not_sent||0} · ritardo medio ${tgFmt(hw.mean_lateness_ms,2)} ms, max ${tgFmt(hw.max_lateness_ms,2)} ms`:'Solo in modalità hardware: in simulazione nessun frame lascia il computer.';
- $('tg_c_cbr').textContent=sum?tgPct(sum.sim_channel_busy_ratio_1s):'—';
- const syn=s.occupancy.synthetic,meas=s.occupancy.measured;
- const measText=meas?`${meas.source==='demo'?'Loopback demo (non RF)':'RF misurata (RX B200)'} ${tgPct(meas.occupancy_1s)} nell’ultimo secondo${meas.age_s>1?` · ferma da ${tgFmt(meas.age_s,1)} s`:''}`:'RF misurata: n.d. (nessun IQ ricevuto)';
- $('tg_c_cbr_d').textContent=`Simulata (EDCA) nell’ultimo secondo; media ${sum?tgPct(sum.sim_channel_busy_ratio):'—'} · carico offerto ${sum?tgPct(sum.offered_load):'—'} · ${syn?`baseband sintetica ${tgPct(syn.occupancy_1s)} · `:''}${measText}`;
- $('tg_metrics').textContent=sum?`Log frame: ${sum.log_frames}${sum.log_truncated?' (troncato: i contatori restano completi)':''} · Parametri EDCA OCB: ${Object.entries(s.edca).map(([ac,v])=>`${ac} AIFSN ${v.aifsn} CW ${v.cwmin}–${v.cwmax} (AIFS ${v.aifs_us} µs)`).join(' · ')}`:'';
+ const t=s.trace;if(t)$('tg_trace_summary').textContent=`Trace “${t.name}”: ${t.frames} frame riproducibili, ${tgFmt(t.duration_s,3)} s, ${Object.keys(t.sources).length} sorgenti, MSDU medio ${t.mean_msdu_bytes} B${Object.keys(t.skipped).length?` · scartati: ${Object.entries(t.skipped).map(([k,v])=>`${k} ${v}`).join(', ')}`:''}`;
+ $('tg_c_gen').textContent=tgInt(sum?.generated);
+ $('tg_c_gen_d').textContent=sum?`${tgFmt(sum.generation_rate_hz_1s,1)} frame/s nell’ultimo secondo · media ${tgFmt(sum.generation_rate_hz,1)} frame/s · ${sum.stations} stazioni`:'Frame prodotti dalle stazioni virtuali.';
+ $('tg_c_tx').textContent=tgInt(sum?.transmitted);
+ $('tg_c_tx_d').textContent=sum?`${tgFmt(sum.transmission_rate_hz_1s,1)} burst/s nell’ultimo secondo · ritardo dalla generazione medio ${tgFmt(sum.mean_delay_ms,2)} ms, max ${tgFmt(sum.max_delay_ms,2)} ms · in coda ${sum.queued}`:'Burst confermati dalla radio.';
+ $('tg_c_drop').textContent=tgInt(sum?.dropped);
+ $('tg_c_drop_d').textContent=sum?`Coda piena ${sum.dropped_queue} · attesa oltre ${s.config.max_wait_ms} ms ${sum.expired} · rifiutati ${sum.refused} · non inviati a fine sessione ${sum.not_sent}`:'Coda piena, attesa oltre il massimo, rifiutati, non inviati.';
+ $('tg_c_occ').textContent=sum?tgPct(sum.tx_airtime_ratio_1s):'—';
+ const meas=s.measured;
+ const measText=meas?`${meas.source==='demo'?'loopback demo (non RF)':'RF misurata (RX B200)'} ${tgPct(meas.occupancy_1s)} nell’ultimo secondo${meas.age_s>1?` · nessun IQ da ${tgFmt(meas.age_s,1)} s`:''}`:'RF misurata: n.d. (nessun IQ ricevuto)';
+ $('tg_c_occ_d').textContent=`Airtime dei burst trasmessi nell’ultimo secondo; media ${sum?tgPct(sum.tx_airtime_ratio):'—'} · carico generato ${sum?tgPct(sum.offered_load):'—'} · ${measText}`;
+ $('tg_metrics').textContent=sum?`Log frame: ${sum.log_frames}${sum.log_truncated?' (troncato: i contatori restano completi)':''} · ordine di uscita dei frame in attesa: ${s.ac_order.join(' > ')}`:'';
  tgCharts();tgStations();
 }
 function tgCharts(){
  const rows=TG.state?.series||[];
- const tmax=Math.max(1,...rows.map(r=>r.t_s+r.span_s));
- const ymax=Math.max(10,...rows.map(r=>r.generation_rate_hz))*1.1;
- const a=chartFrame('tg_rate_chart',0,tmax,0,ymax,'Tempo di simulazione (s)','frame/s');
- const line=(chart,values,color,scale=1)=>{chart.c.save();chart.c.beginPath();chart.c.rect(chart.left,chart.top,chart.pw,chart.ph);chart.c.clip();chart.c.strokeStyle=color;chart.c.lineWidth=1.5;chart.c.beginPath();rows.forEach((r,i)=>{const x=chart.px(r.t_s+r.span_s/2),y=chart.py(values(r)*scale);if(i)chart.c.lineTo(x,y);else chart.c.moveTo(x,y);});chart.c.stroke();chart.c.restore();};
+ const tmax=Math.max(1,TG.state?.duration_s||0,...rows.map(r=>r.t_s+r.span_s));
+ const ymax=Math.max(10,...rows.map(r=>Math.max(r.generation_rate_hz,r.transmission_rate_hz)))*1.1;
+ const line=(chart,values,color,scale=1)=>{chart.c.save();chart.c.beginPath();chart.c.rect(chart.left,chart.top,chart.pw,chart.ph);chart.c.clip();chart.c.strokeStyle=color;chart.c.lineWidth=1.5;chart.c.beginPath();let pen=false;rows.forEach(r=>{const v=values(r);if(v===null||v===undefined){pen=false;return;}const x=chart.px(r.t_s+r.span_s/2),y=chart.py(v*scale);if(pen)chart.c.lineTo(x,y);else chart.c.moveTo(x,y);pen=true;});chart.c.stroke();chart.c.restore();};
  const legend=(chart,items)=>{chart.c.textAlign='right';items.forEach(([text,color],i)=>{chart.c.fillStyle=color;chart.c.fillText(text,chart.left+chart.pw-8,chart.top+14+13*i);});};
- line(a,r=>r.generation_rate_hz,'#1774ce');line(a,r=>r.scheduled/r.span_s,'#2e9b4f');line(a,r=>r.collided/r.span_s,'#c0392b');
- if(TG.state?.mode==='hardware')line(a,r=>r.transmitted/r.span_s,'#8e44ad');
- legend(a,[['Generati','#1774ce'],['Schedulati','#2e9b4f'],['In collisione (sim.)','#c0392b'],...(TG.state?.mode==='hardware'?[['Trasmessi','#8e44ad']]:[])]);
- const b=chartFrame('tg_cbr_chart',0,tmax,0,100,'Tempo di simulazione (s)','%');
- line(b,r=>r.sim_channel_busy_ratio,'#d17400',100);line(b,r=>Math.min(1,r.offered_load),'#7d8794',100);
- const wl=TG.state?.config?.workload;if(wl&&wl.kind!=='static')line(b,r=>Math.min(1,r.level/(wl.target==='rate'?Math.max(1,wl.start,wl.end,...wl.steps.map(x=>x[1])):1)),'#1774ce',100);
- legend(b,[['Occupazione simulata','#d17400'],['Carico offerto (max 100%)','#7d8794'],...(wl&&wl.kind!=='static'?[['Livello carico (normalizzato)','#1774ce']]:[])]);
+ const a=chartFrame('tg_rate_chart',0,tmax,0,ymax,'Tempo dall’avvio (s)','frame/s');
+ line(a,r=>r.generation_rate_hz,'#1774ce');line(a,r=>r.transmission_rate_hz,'#2e9b4f');line(a,r=>r.dropped/r.span_s,'#c0392b');
+ legend(a,[['Generati','#1774ce'],['Trasmessi','#2e9b4f'],['Scartati','#c0392b']]);
+ const b=chartFrame('tg_occ_chart',0,tmax,0,100,'Tempo dall’avvio (s)','%');
+ line(b,r=>r.tx_airtime_ratio,'#d17400',100);line(b,r=>r.rx_occupancy,'#8e44ad',100);line(b,r=>Math.min(1,r.offered_load),'#7d8794',100);
+ const wl=TG.state?.config?.workload;const varying=wl&&wl.kind!=='static';
+ if(varying)line(b,r=>Math.min(1,r.level/(wl.target==='rate'?Math.max(1,wl.start,wl.end,...wl.steps.map(x=>x[1])):1)),'#1774ce',100);
+ legend(b,[['Airtime trasmesso','#d17400'],['RF misurata (RX)','#8e44ad'],['Carico generato (max 100%)','#7d8794'],...(varying?[['Livello carico (normalizzato)','#1774ce']]:[])]);
 }
 function tgStations(){
  const rows=TG.state?.stations||[];
- $('tg_stations').innerHTML=rows.map(r=>`<tr><td class="n">${r.index}</td><td>${tgEscape(r.group)}</td><td>${r.mac}</td><td class="n">${r.station_id}</td><td>${r.message} / ${r.model}</td><td>${r.ac}</td><td class="n">${r.rate_mbps} Mb/s</td><td class="n">${r.generated}</td><td class="n">${r.scheduled}</td><td class="n">${r.collided}</td><td class="n">${r.dropped_queue}</td><td class="n">${TG.state.mode==='hardware'?r.transmitted:'—'}</td><td class="n">${tgFmt(r.generation_rate_hz,2)}</td><td class="n">${tgFmt(r.mean_psdu_bytes,0)}</td><td class="n">${tgFmt(r.mean_access_delay_ms,3)} / ${tgFmt(r.p95_access_delay_ms,3)}</td><td class="n">${tgFmt(r.airtime_s,4)}</td></tr>`).join('');
+ $('tg_stations').innerHTML=rows.map(r=>`<tr><td class="n">${r.index}</td><td>${tgEscape(r.group)}</td><td>${r.mac}</td><td class="n">${r.station_id}</td><td>${r.message} / ${r.model}</td><td>${r.ac}</td><td class="n">${r.rate_mbps} Mb/s</td><td class="n">${r.generated}</td><td class="n">${r.transmitted}</td><td class="n">${r.dropped_queue+r.expired+r.refused+r.not_sent}</td><td class="n">${r.queued}</td><td class="n">${tgFmt(r.generation_rate_hz,2)}</td><td class="n">${tgFmt(r.transmission_rate_hz,2)}</td><td class="n">${tgFmt(r.mean_psdu_bytes,0)}</td><td class="n">${tgFmt(r.mean_delay_ms,2)} / ${tgFmt(r.p95_delay_ms,2)}</td><td class="n">${tgFmt(r.airtime_s,4)}</td></tr>`).join('');
 }
 function tgDrawSpectrum(){
- const s=TG.state,spec=s?.spectrum,source=tgSource();
- const center=spec?.center_hz??lastState?.applied?.freq??5860e6,rate=spec?.sample_rate_hz??10e6;
+ const s=TG.state,spec=s?.spectrum;
+ const center=spec?.center_hz??lastState?.applied?.freq??5860e6,rate=spec?.sample_rate_hz??lastState?.applied?.sample_rate??10e6;
  const chart=chartFrame('tg_spectrum',(center-rate/2)/1e6,(center+rate/2)/1e6,-120,0,'Frequenza RF (MHz)','Livello (dBFS/bin)');
  if(spec){const {c,px,py,left,top,pw,ph}=chart;c.save();c.beginPath();c.rect(left,top,pw,ph);c.clip();
   for(const [values,color] of [[spec.peak_hold_dbfs_bin,'#f0b27a'],[spec.dbfs_bin,'#1774ce']]){c.strokeStyle=color;c.lineWidth=1;c.beginPath();values.forEach((v,i)=>{const x=px((center+spec.offset_hz[i])/1e6),y=py(v);if(i)c.lineTo(x,y);else c.moveTo(x,y);});c.stroke();}
   c.restore();}
- const label=source==='rx'?'IQ ricevuti dal B200 (misura, livelli non calibrati)':'Baseband sintetica dei frame schedulati (simulazione, mai trasmessa)';
- $('tg_spec_status').textContent=spec?`${label}${spec.age_s>1?` · ultimo aggiornamento ${tgFmt(spec.age_s,1)} s fa`:''}`:`${label} · nessun dato${source==='synthetic'?' (avviare una simulazione in tempo reale)':''}`;
- $('tg_spec_note').textContent=source==='rx'?'Spettro e waterfall degli IQ ricevuti dalla radio (stessa FFT della scheda Modem). Mostrano qualunque segnale presente sull’ingresso RX.':'Spettro e waterfall della somma dei frame schedulati con forme d’onda rappresentative, livelli per stazione e rumore sintetici. Disponibile nella simulazione in tempo reale; la modalità batch non genera IQ.';
+ $('tg_spec_status').textContent=!spec?(s?.radio?.mode==='tx'?'Radio in modalità solo TX: nessun IQ ricevuto':'In attesa di IQ ricevuti'):spec.age_s>1?`Ultimo aggiornamento ${tgFmt(spec.age_s,1)} s fa`:`${s.radio.demo?'IQ demo (loopback software)':'IQ ricevuti'} · centro ${(center/1e6).toFixed(3)} MHz`;
 }
 function tgDrawWaterfall(){
  const w=TG.wf,seconds=Number($('tg_wf_seconds').value),low=Number($('tg_wf_min').value),high=Number($('tg_wf_max').value);
@@ -621,9 +610,8 @@ function tgDrawWaterfall(){
 }
 async function tgPollWaterfall(){
  if(TG.wfBusy)return;TG.wfBusy=true;
- try{const source=tgSource(),w=TG.wf;
-  if(w.source!==source)Object.assign(w,{rows:[],epoch:null,cursor:0,source});
-  const r=await fetch(`/api/traffic/waterfall?after=${w.cursor}&source=${source}`,{cache:'no-store'});if(!r.ok)throw Error(`HTTP ${r.status}`);const d=await r.json();
+ try{const w=TG.wf;
+  const r=await fetch(`/api/traffic/waterfall?after=${w.cursor}`,{cache:'no-store'});if(!r.ok)throw Error(`HTTP ${r.status}`);const d=await r.json();
   if(d.epoch!==w.epoch){w.rows=[];w.epoch=d.epoch;}
   w.center=d.center_hz;w.rate=d.sample_rate_hz;w.rows.push(...d.rows);w.cursor=d.latest_seq;
   if(w.rows.length){const newest=w.rows.at(-1).time_s;w.rows=w.rows.filter(row=>newest-row.time_s<=30).slice(-300);}
@@ -632,7 +620,7 @@ async function tgPollWaterfall(){
 }
 async function tgPoll(){
  if($('tab_traffic').hidden||TG.busy)return;TG.busy=true;
- try{const r=await fetch(`/api/traffic?source=${tgSource()}`,{cache:'no-store'});if(!r.ok)throw Error(`HTTP ${r.status}`);TG.state=await r.json();
+ try{const r=await fetch('/api/traffic',{cache:'no-store'});if(!r.ok)throw Error(`HTTP ${r.status}`);TG.state=await r.json();
   if(!TG.filled){tgFill(TG.state.config);TG.filled=true;}
   tgRender();tgDrawSpectrum();await tgPollWaterfall();
  }catch(e){$('tg_status').textContent=`Server non raggiungibile: ${e.message}`;}finally{TG.busy=false;}
@@ -646,7 +634,6 @@ $('tab_btn_modem').onclick=()=>{history.replaceState(null,'','#modem');showTab('
 $('tab_btn_traffic').onclick=()=>{history.replaceState(null,'','#traffic');showTab('traffic');};
 if(location.hash==='#traffic')showTab('traffic');
 for(const id of ['tg_wf_seconds','tg_wf_min','tg_wf_max'])$(id).addEventListener('change',tgDrawWaterfall);
-$('tg_spec_source').addEventListener('change',tgPoll);
 window.addEventListener('resize',()=>{if(!$('tab_traffic').hidden){tgCharts();tgDrawSpectrum();tgDrawWaterfall();}});
 setInterval(tgPoll,400);
 </script>
