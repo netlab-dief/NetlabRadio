@@ -110,7 +110,7 @@ when creating the environment. If changing Python version or copying from a
 different machine, recreate `.venv-linux` first.
 
 For simultaneous RX/TX, connect RX to **RX2** and TX to **TX/RX**. Defaults remain
-5860 MHz, 10 MS/s and encoding 3. Captures preserve existing files by selecting a timestamp/collision suffix.
+5860 MHz, 10 MS/s and encoding 3. Captures reuse the configured filename and overwrite any existing file at that path.
 The GUI shows the actual path and offers optional bad-FCS recording. Closing the browser does not stop the server; press Ctrl-C in the terminal
 to terminate the application.
 

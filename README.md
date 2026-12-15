@@ -195,7 +195,7 @@ Configuration is not changed while a thread is using the same radio path.
 A UHD error stops the modem and is displayed in the GUI.
 
 **Stop radio** (header) stops RX/TX; **Start radio** reopens the radio. Each new capture
-opens a new capture; an existing filename receives a timestamp/collision suffix. Closing the browser tab alone
+reuses the configured filename and overwrites any previous capture at that path. Closing the browser tab alone
 does not terminate the server: use Stop, or press Ctrl-C in the terminal to
 close the application as well.
 
@@ -329,8 +329,8 @@ installed by Homebrew directly. Its path can be specified with
 
 The GUI reports the actual absolute capture path, flushed bytes, saved frames
 and open/closed status. The 24-byte header is flushed immediately, even without
-received frames. Existing files are never overwritten; a new timestamp/collision
-suffix is selected atomically if the requested filename already exists.
+received frames. The configured filename is reused and any existing file at that path is overwritten
+when a new capture starts; no timestamp/collision suffix is added.
 
 Enable **Also save frames with bad FCS** or pass `--save-bad-fcs` to retain reconstructed
 frames with invalid CRC. Their original checksum bytes are preserved and the
@@ -357,8 +357,8 @@ change the decoder's symbol clock; this app does not resample to a separate
 | B200 → UDP `127.0.0.1:51001` | Complete MPDU including the MAC header, without FCS, matching the original flowgraph's PHY→UDP connection |
 | B200 → `ieee80211p_rx.pcap` | Frames with FCS and a Radiotap header, readable in Wireshark |
 
-Existing PCAPs are preserved on each start. Use `--pcap different-name.pcap`
-to preserve earlier captures. RX log lines report CFO and an SNR estimate;
+The configured PCAP is overwritten on each start. Use `--pcap different-name.pcap`
+to keep captures under separate names. RX log lines report CFO and an SNR estimate;
 these are not calibrated RSSI measurements.
 
 To forward only the DATA payload to the output port, use `--rx-payload-only`.

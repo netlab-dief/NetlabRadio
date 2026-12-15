@@ -84,6 +84,7 @@ DEFAULT_GROUP = {'name': 'group', 'count': 1, 'message': 'cam', 'model': 'etsi_c
                  'btp_port': 0, 'trace_source': 'all', 'mac': ''}
 DEFAULT_CONFIG = {
     'seed': 1, 'queue_limit': 32, 'max_wait_ms': 100.,
+    'spacing_mode': 'default', 'frame_gap_us': 110.,
     'mac_prefix': '02:11:00', 'station_id_base': 1000,
     'origin_lat': 45.0, 'origin_lon': 10.0, 'cam_check_ms': 100,
     'workload': {'kind': 'static', 'target': 'rate', 'steps': [[0., 1.]],
@@ -424,6 +425,13 @@ def _number(value, name, low, high, integer=False):
     return float(value)
 
 
+def tx_padding(config, sample_rate=10_000_000):
+    """Leading/trailing silence; custom gap is rounded up to whole samples."""
+    if config.get('spacing_mode', 'default') == 'default':
+        return 100, 1000
+    return 0, math.ceil(config['frame_gap_us'] * sample_rate / 1e6)
+
+
 def validate_config(config, trace=None, *, frozen_trace=False):
     """Return a complete, validated copy of a traffic configuration."""
     if not isinstance(config, dict):
@@ -442,6 +450,10 @@ def validate_config(config, trace=None, *, frozen_trace=False):
     out['origin_lon'] = _number(merged['origin_lon'], 'longitude', -179, 179)
     out['cam_check_ms'] = _number(merged['cam_check_ms'], 'T_CheckCamGen', 10, 100, True)
     out['trace_speed'] = _number(merged['trace_speed'], 'trace speed', .01, 100)
+    if merged['spacing_mode'] not in ('default', 'custom'):
+        raise ValueError('spacing_mode must be default or custom')
+    out['spacing_mode'] = merged['spacing_mode']
+    out['frame_gap_us'] = _number(merged['frame_gap_us'], 'frame gap (us)', 0, 1000000)
     out['max_wait_ms'] = _number(merged['max_wait_ms'], 'maximum queue wait', 1, 10000)
     if not isinstance(merged['trace_loop'], bool):
         raise ValueError('trace_loop must be a boolean')

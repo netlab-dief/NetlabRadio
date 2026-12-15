@@ -129,6 +129,7 @@ def prepare(config, trace, duration, amplitude, phy, max_frames, cancel=None,
         parts = ram_breakdown(len(gen.stations), total, counted_records, psdu_bytes, iq_bytes)
         return check_ram_budget(parts, ram_limit, extra)
 
+    leading, trailing = traffic.tx_padding(config)
     cursor = 0
     while True:
         check()
@@ -148,7 +149,7 @@ def prepare(config, trace, duration, amplitude, phy, max_frames, cancel=None,
             cursor = (int(nxt) + 99) // 100
             continue
         size = frame.airtime_ns // 100
-        end = cursor + 100 + size + 1000
+        end = cursor + leading + size + trailing
         if end > total:
             gen.mark(frame, 'not_sent')
             cursor = total
@@ -162,7 +163,7 @@ def prepare(config, trace, duration, amplitude, phy, max_frames, cancel=None,
         if len(iq) != size:
             raise ValueError('PHY length does not match the sample schedule')
         iq.flags.writeable = False
-        entries.append(Entry(frame.uid, cursor + 100, iq))
+        entries.append(Entry(frame.uid, cursor + leading, iq))
         iq_bytes += iq.nbytes
         frame.status = 'planned'
         cursor = end
@@ -179,7 +180,12 @@ def prepare(config, trace, duration, amplitude, phy, max_frames, cancel=None,
 
 def content_digest(gen, entries, total, amplitude, cancel=None):
     """Stable identifier shared by preparation and archive verification."""
-    digest = hashlib.sha256(json.dumps(dict(config=gen.cfg, epoch=gen.epoch,
+    config = dict(gen.cfg)
+    # Preserve identifiers of archives made before spacing was configurable.
+    if config.get('spacing_mode', 'default') == 'default' and config.get('frame_gap_us', 110.) == 110.:
+        config.pop('spacing_mode', None)
+        config.pop('frame_gap_us', None)
+    digest = hashlib.sha256(json.dumps(dict(config=config, epoch=gen.epoch,
         samples=total, amplitude=amplitude, format='cf32-v1', rate=RATE),
         sort_keys=True, separators=(',', ':')).encode())
     for e in entries:

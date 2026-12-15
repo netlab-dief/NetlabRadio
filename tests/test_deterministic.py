@@ -360,7 +360,7 @@ class SessionTests(unittest.TestCase):
                     raise RuntimeError('test did not release TX')
                 captured.append(np.concatenate(list(prepared.blocks())))
                 return 123.
-            def transmit(self, iq):
+            def transmit(self, iq, padding=(100, 1000)):
                 raise AssertionError('UDP interfered with scenario')
             def close(self):
                 pass

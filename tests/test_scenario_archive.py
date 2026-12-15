@@ -38,6 +38,41 @@ def rewrite(data, change):
 
 
 class ArchiveTests(unittest.TestCase):
+    def test_custom_spacing_schedule_and_archive(self):
+        for gap in (0, 0.15, 50, 5000):
+            with self.subTest(gap=gap):
+                config = t.validate_config(dict(cfg(message='generic'),
+                    spacing_mode='custom', frame_gap_us=gap))
+                config['groups'][0]['count'] = 40
+                a = scenario(config)
+                leading, trailing = t.tx_padding(config)
+                self.assertEqual(leading, 0)
+                self.assertEqual(trailing, __import__('math').ceil(gap * 10))
+                self.assertGreater(len(a.entries), 1)
+                gaps = [y.offset - x.offset - len(x.iq)
+                        for x, y in zip(a.entries, a.entries[1:])]
+                self.assertTrue(all(g >= trailing for g in gaps))
+                self.assertIn(trailing, gaps)  # Queued frames use exactly the requested gap.
+                data = encoded(a)
+                b = sa.load(io.BytesIO(data), len(data))
+                self.assertEqual(a.digest, b.digest)
+                self.assertEqual(encoded(a), encoded(b))
+
+    def test_spacing_defaults_validation_and_legacy_archive(self):
+        self.assertEqual(t.tx_padding(t.validate_config({})), (100, 1000))
+        for settings in ({'spacing_mode':'invalid'}, {'frame_gap_us':-1},
+                         {'frame_gap_us':float('nan')}, {'frame_gap_us':True},
+                         {'frame_gap_us':1000001}):
+            with self.assertRaises(ValueError):
+                t.validate_config(settings)
+        a = scenario()
+        def legacy(manifest):
+            manifest['config'].pop('spacing_mode')
+            manifest['config'].pop('frame_gap_us')
+        data = rewrite(encoded(a), legacy)
+        b = sa.load(io.BytesIO(data), len(data))
+        self.assertEqual(a.digest, b.digest)
+
     def test_save_reload_without_encoder_and_same_waveform_and_reports(self):
         a = scenario()
         archive = sa.Archive(a)

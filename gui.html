@@ -290,11 +290,14 @@ pre{font:11px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--s
   <div class="field"><label for="tg_duration">Duration <small>s</small></label><input id="tg_duration" type="number" min="0.1" step="any" value="10"></div>
   <div class="field"><label for="tg_max_wait">Max queue wait <small>ms</small></label><input id="tg_max_wait" type="number" min="1" max="10000" step="1"></div>
   <div class="field"><label for="tg_mode">Transmission</label><select id="tg_mode"><option value="deterministic" selected>Repeatable IQ (RAM)</option><option value="live">Live generator</option></select></div>
+  <div class="field"><label for="tg_spacing_mode">Frame spacing</label><select id="tg_spacing_mode"><option value="default">Default (110 µs minimum)</option><option value="custom">Custom minimum gap</option></select></div>
+  <div class="field"><label for="tg_frame_gap">Minimum gap <small>µs</small></label><input id="tg_frame_gap" type="number" min="0" max="1000000" step="0.1" value="110" disabled></div>
   <div class="field"><label for="tg_ram_mib">Scenario RAM budget <small>MiB</small></label><input id="tg_ram_mib" type="number" min="64" max="8192" step="64" value="512"></div>
   <button id="tg_prepare">Prepare scenario in RAM</button>
   <button id="tg_cancel_prepare" hidden>Cancel preparation</button>
   <button id="tg_start" class="btn-primary" disabled>Transmit scenario</button>
  </div>
+ <p class="note">Frame spacing is the minimum silence from the end of one frame to the next preamble. Default keeps the existing padding. Custom replaces it (0–1,000,000 µs). Generation timing can add idle time; live mode also adds software delays. This is not AIFS/backoff.</p>
  <div class="transmit-row" style="margin-top:10px">
   <button id="tg_save_scenario" disabled>Save scenario…</button>
   <button id="tg_load_scenario">Load scenario…</button>
@@ -745,6 +748,7 @@ function tgTotal(){
 }
 function tgFill(cfg){
  const set=(id,v)=>{$(id).value=v;};
+ set('tg_spacing_mode',cfg.spacing_mode||'default');set('tg_frame_gap',cfg.frame_gap_us??110);$('tg_frame_gap').disabled=$('tg_spacing_mode').value!=='custom';
  set('tg_mac_prefix',cfg.mac_prefix);set('tg_station_id_base',cfg.station_id_base);set('tg_seed',cfg.seed);set('tg_queue_limit',cfg.queue_limit);set('tg_cam_check_ms',cfg.cam_check_ms);
  set('tg_wl_kind',cfg.workload.kind);set('tg_wl_target',cfg.workload.target);
  $('tg_wl_steps').value=cfg.workload.steps.map(([t,l])=>`${t}:${l}`).join(', ');
@@ -756,7 +760,7 @@ function tgWorkloadRows(){const k=$('tg_wl_kind').value;$('tg_wl_step_row').hidd
 function tgConfig(){
  const n=(id,label)=>{const v=$(id).value;if(!v.trim()||!Number.isFinite(Number(v)))throw Error(`Numeric value required: ${label}`);return Number(v);};
  const steps=$('tg_wl_steps').value.split(',').filter(x=>x.trim()).map(x=>{const [t,l]=x.split(':').map(v=>Number(v.trim()));if(!Number.isFinite(t)||!Number.isFinite(l))throw Error('Steps: use time_s:level, separated by commas');return [t,l];});
- return {seed:n('tg_seed','random seed'),queue_limit:n('tg_queue_limit','queue limit'),max_wait_ms:n('tg_max_wait','max queue wait'),
+ return {spacing_mode:$('tg_spacing_mode').value,frame_gap_us:n('tg_frame_gap','minimum frame gap'),seed:n('tg_seed','random seed'),queue_limit:n('tg_queue_limit','queue limit'),max_wait_ms:n('tg_max_wait','max queue wait'),
   mac_prefix:$('tg_mac_prefix').value.trim(),station_id_base:n('tg_station_id_base','Station ID base'),cam_check_ms:n('tg_cam_check_ms','T_CheckCamGen'),
   workload:{kind:$('tg_wl_kind').value,target:$('tg_wl_target').value,steps:steps.length?steps:[[0,1]],start:n('tg_wl_start','ramp start level'),end:n('tg_wl_end','ramp end level'),ramp_s:n('tg_wl_ramp','ramp time')},
   trace_speed:n('tg_trace_speed','replay speed'),trace_loop:$('tg_trace_loop').checked,groups:tgReadGroups()};
@@ -764,6 +768,7 @@ function tgConfig(){
 function tgShowError(message){TG.uiError=message;$('tg_error').textContent=message||TG.state?.error||'';}
 $('tg_add_group').onclick=()=>{TG.dirty=true;$('tg_groups').append(tgGroupRow({...TG_DEFAULT_GROUP,name:`group${$('tg_groups').rows.length+1}`}));tgTotal();};
 $('tg_wl_kind').onchange=tgWorkloadRows;
+$('tg_spacing_mode').onchange=()=>{$('tg_frame_gap').disabled=$('tg_spacing_mode').value!=='custom';};
 $('tg_trace_file').onchange=()=>{const f=$('tg_trace_file').files[0];$('tg_trace_name').textContent=f?f.name:'No file selected';};
 $('tg_ack').onchange=()=>tgRender();
 TG.dirty=true;
@@ -836,6 +841,8 @@ function tgRender(){
  $('tg_ram_mib').disabled=running||!!TG.fileBusy;
  $('tg_save_scenario').disabled=running||!!TG.fileBusy||!s.scenario;
  $('tg_mode').disabled=running||!!TG.fileBusy;
+ $('tg_spacing_mode').disabled=running||!!TG.fileBusy;
+ $('tg_frame_gap').disabled=running||!!TG.fileBusy||$('tg_spacing_mode').value!=='custom';
  $('tg_cancel_prepare').hidden=!preparing;
  $('tg_start').textContent=deterministic?'Transmit scenario':'Start generator';
  const sc=s.scenario;

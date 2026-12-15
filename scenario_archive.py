@@ -168,23 +168,24 @@ def _load(stream, size, max_duration, max_frames, ram_limit):
         raise ValueError('Inconsistent scenario drop counters')
     gen.series['dropped'] = drops
     gen.uid = len(frames)
-    entries, seen, previous_end = [], set(), -1000
+    leading, trailing = traffic.tx_padding(config)
+    entries, seen, previous_end = [], set(), -trailing
     specs, payload_bytes = [], 0
     for item in schedule:
         if not isinstance(item, list) or len(item) != 3:
             raise ValueError('Invalid scenario schedule entry')
         uid, offset, samples = item
         _integer(uid, 0, len(frames) - 1, 'scheduled UID')
-        _integer(offset, 100, total, 'preamble offset')
+        _integer(offset, leading, total, 'preamble offset')
         _integer(samples, 1, total, 'PPDU length')
         f = gen.log[uid]
         if uid not in planned or uid in seen:
             raise ValueError('Scenario schedule does not match planned frames')
-        if samples * 100 != f.airtime_ns or offset + samples + 1000 > total:
+        if samples * 100 != f.airtime_ns or offset + samples + trailing > total:
             raise ValueError('Scenario frame exceeds duration or has an invalid IQ length')
-        if offset < previous_end + 1100 or (offset - 100) * 100 < f.gen_ns:
+        if offset < previous_end + leading + trailing or (offset - leading) * 100 < f.gen_ns:
             raise ValueError('Scenario frames overlap or precede generation')
-        if (offset - 100) * 100 - f.gen_ns > int(config['max_wait_ms'] * 1e6):
+        if (offset - leading) * 100 - f.gen_ns > int(config['max_wait_ms'] * 1e6):
             raise ValueError('Scenario frame exceeds maximum queue wait')
         seen.add(uid)
         previous_end = offset + samples

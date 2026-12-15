@@ -303,7 +303,7 @@ class HardwareTests(unittest.TestCase):
             def __init__(self, _):
                 self.rx = None
                 self.tx = True
-            def transmit(self, iq):
+            def transmit(self, iq, padding=(100, 1000)):
                 time.sleep(burst_s)
                 bursts.append(np.asarray(iq).copy())
             def reconfigure(self, args, changed):

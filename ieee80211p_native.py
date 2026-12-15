@@ -491,15 +491,7 @@ class Pcap:
     def __init__(self, path, frequency, sample_rate):
         requested = Path(path).expanduser().resolve()
         self.path = requested
-        suffix = time.strftime('%Y%m%d_%H%M%S')
-        collision = 0
-        while True:
-            try:
-                self.file = self.path.open('xb')
-                break
-            except FileExistsError:
-                collision += 1
-                self.path = requested.with_name(f'{requested.stem}_{suffix}_{collision}{requested.suffix}')
+        self.file = self.path.open('wb')
         self.file.write(struct.pack("<IHHIIII",0xa1b2c3d4,2,4,0,0,65535,127))
         self.file.flush()
         self.frames = self.bad_fcs = 0
@@ -696,10 +688,10 @@ class Radio:
             raise RuntimeError(f"UHD RX metadata error 0x{code.value:x}")
         return iq[:n.value],secs.value+frac.value,code.value
 
-    def transmit(self,iq):
+    def transmit(self,iq, padding=(100, 1000)):
         if getattr(self, 'tx_fault', False):
             raise RuntimeError('TX fault: stop and reopen the radio')
-        iq = np.ascontiguousarray(np.r_[np.zeros(100,np.complex64),iq,np.zeros(1000,np.complex64)],dtype=np.complex64)
+        iq = np.ascontiguousarray(np.r_[np.zeros(padding[0],np.complex64),iq,np.zeros(padding[1],np.complex64)],dtype=np.complex64)
         # UHD fragments this buffer and applies EOB to its last fragment. Sending
         # EOB in a later Python call can leave the device waiting for samples.
         pointers = (H*1)(iq.ctypes.data)
@@ -1097,7 +1089,8 @@ def run(args, control=None):
                                 if not refusal:
                                     iq = encode(frame.psdu,frame.encoding,frame.seed,args.amplitude)
                                     started = time.time()
-                                    radio.transmit(iq)
+                                    from its_traffic import tx_padding
+                                    radio.transmit(iq, padding=tx_padding(traffic.config, args.sample_rate))
                                     counters["traffic_tx"] += 1
                         except Exception as exc:
                             traffic.refused(frame, str(exc))

@@ -21,6 +21,26 @@ Files: `its_traffic.py` (stations, frames, queue, controller), the
 the generator TX thread and limits in `ieee80211p_native.py`, tests in
 `tests/test_traffic.py`.
 
+## Frame spacing
+
+In **Transmit**, **Frame spacing** offers **Default** and **Custom minimum gap**.
+Default preserves the existing 100 leading and 1,000 trailing zero samples
+(110 µs between back-to-back PPDUs at 10 MS/s). Custom replaces that padding
+with no leading padding and a trailing gap of **0..1,000,000 µs**, rounded up
+to whole samples (100 ns at 10 MS/s). The gap runs from the end of one PPDU
+to the next preamble; it is a minimum, not a generation period. Station rate,
+queue availability and workload can add silence. It does not implement EDCA,
+AIFS, carrier sensing or backoff.
+
+Repeatable IQ schedules this gap in the continuous sample stream. Live mode
+uses the same padding but incurs additional software/USB/burst delays, so it
+cannot guarantee an exact RF gap. UDP modem transmission keeps its default
+padding. Changing spacing requires preparing a new scenario. Saved scenarios
+retain their spacing; older archives load with default padding.
+
+API configuration fields: `spacing_mode` (`default` or `custom`) and
+`frame_gap_us` (default 110). The custom value is ignored in default mode.
+
 ## Repeatable IQ mode
 
 The GUI defaults to **Repeatable IQ (RAM)**. Configure the existing station
@@ -36,8 +56,9 @@ downloads a file that **Load scenario…** can restore after restarting the app.
 The planner uses integer indices at 10 MS/s (100 ns per sample), rounding
 arrival times and session duration upward to sample boundaries. It simulates
 the existing priority queue and its queue-full/expiry rules against a virtual
-transmitter clock. Every frame reserves 100 leading zero samples, its PPDU,
+transmitter clock. By default every frame reserves 100 leading zero samples, its PPDU,
 and 1,000 trailing zero samples, matching the padding of the live TX path.
+Custom frame spacing replaces that padding as described above.
 Frames that cannot finish within the duration are not sent. These padding
 intervals are not EDCA, AIFS or backoff. Overload produces deterministic queues
 and drops; exceeding the maximum transmitted frame count rejects preparation.
