@@ -15,9 +15,37 @@ RATE = 10_000_000
 BLOCK = 65_536
 RING_BLOCKS = 16
 RAM_LIMIT = 512 * 1024**2
-# Conservative reservation for the template AND one run's records/queues/stats.
-RECORD_RESERVE = 32_768
+MIN_RAM_MIB = 64
+MAX_RAM_MIB = 8192
+# Covers both record objects, queue/index entries and per-frame overhead.
+# PSDU bytes are accounted separately; the immutable payloads may be shared.
+RECORD_RESERVE = 4096
 STREAM_RESERVE = (RING_BLOCKS + 4) * BLOCK * 8
+
+
+def ram_limit_bytes(mib):
+    if (type(mib) not in (int, float) or not math.isfinite(mib)
+            or int(mib) != mib or not MIN_RAM_MIB <= mib <= MAX_RAM_MIB):
+        raise ValueError(f'Scenario RAM budget must be an integer in {MIN_RAM_MIB}..{MAX_RAM_MIB} MiB')
+    return int(mib) * 1024**2
+
+
+def ram_breakdown(stations, samples, frames, psdu_bytes, iq_bytes):
+    return dict(iq=iq_bytes, records=frames * RECORD_RESERVE + 2 * psdu_bytes,
+                buffers=STREAM_RESERVE + stations * 65_536 + math.ceil(samples / (RATE / 10)) * 4096)
+
+
+def check_ram_budget(parts, limit, extra=0):
+    required = sum(parts.values()) + extra
+    if required > limit:
+        mib = 1024**2
+        detail = ', '.join(f'{"IQ" if name == "iq" else name} {value / mib:.1f} MiB' for name, value in parts.items())
+        if extra:
+            detail += f', preparation workspace {extra / mib:.1f} MiB'
+        raise ValueError(f'Scenario exceeds the RAM budget: at least {required / mib:.1f} MiB needed, '
+                         f'limit {limit / mib:g} MiB ({detail}). '
+                         'Increase Scenario RAM budget or reduce duration/load')
+    return required
 
 
 @dataclasses.dataclass(frozen=True)
@@ -86,17 +114,20 @@ def prepare(config, trace, duration, amplitude, phy, max_frames, cancel=None,
         raise ValueError('Invalid duration or amplitude')
     gen = traffic.Generator(copy.deepcopy(config), trace, time.time() if epoch is None else epoch)
     entries, iq_bytes = [], 0
-    base = STREAM_RESERVE + len(gen.stations) * 65_536 + math.ceil(duration * 10) * 4096
+    counted_records, psdu_bytes = 0, 0
 
-    def check():
+    def check(extra=0):
+        nonlocal counted_records, psdu_bytes
         if cancel.is_set():
             raise InterruptedError('Preparation cancelled')
-        used = base + iq_bytes + gen.totals['generated'] * RECORD_RESERVE
-        if used > ram_limit:
-            raise ValueError('Scenario exceeds the RAM budget (512 MiB by default); reduce duration or load')
         if gen.log_truncated:
             raise ValueError('Scenario exceeds the frame log limit; reduce duration or load')
-        return used
+        # Count each new record once, rather than rescanning the entire log.
+        for index in range(counted_records, len(gen.log)):
+            psdu_bytes += len(gen.log[index].psdu)
+        counted_records = len(gen.log)
+        parts = ram_breakdown(len(gen.stations), total, counted_records, psdu_bytes, iq_bytes)
+        return check_ram_budget(parts, ram_limit, extra)
 
     cursor = 0
     while True:
@@ -125,8 +156,7 @@ def prepare(config, trace, duration, amplitude, phy, max_frames, cancel=None,
         if len(entries) >= max_frames:
             raise ValueError('Scenario exceeds the maximum number of transmitted frames')
         # Reserve before invoking an encoder with temporary allocations.
-        if check() + size * 8 + 4 * 1024**2 > ram_limit:
-            raise ValueError('Scenario exceeds the RAM budget; reduce duration or load')
+        check(extra=size * 8 + 4 * 1024**2)
         iq = np.ascontiguousarray(phy.encode(frame.psdu, frame.encoding, frame.seed, amplitude),
                                   dtype=np.complex64)
         if len(iq) != size:

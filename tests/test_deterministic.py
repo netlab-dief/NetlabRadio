@@ -101,6 +101,26 @@ class PlanningTests(unittest.TestCase):
         with self.assertRaises(InterruptedError):
             next(a.blocks(cancel))
 
+    def test_reported_1050_hz_load_fits_default_budget_for_ten_seconds(self):
+        config = t.validate_config({'groups':[
+            dict(t.DEFAULT_GROUP,name='vehicles',count=10,model='periodic',rate_hz=94),
+            dict(t.DEFAULT_GROUP,name='RSU',count=1,model='periodic',rate_hz=100,station_type=15,speed_mps=0),
+            dict(t.DEFAULT_GROUP,name='bus',count=1,model='periodic',rate_hz=10,station_type=6)]})
+        a = dt.prepare(config,None,10,.3,m,20000,epoch=1.8e9)
+        self.assertEqual(a.template.totals['generated'],10500)
+        self.assertEqual(len(a.entries),10500)
+        self.assertEqual(a.describe()['dropped'],0)
+        self.assertLess(a.ram_bytes,256*1024**2)
+        self.assertGreater(a.ram_bytes,sum(e.iq.nbytes for e in a.entries))
+
+    def test_budget_message_breakdown_and_budget_does_not_change_waveform(self):
+        with self.assertRaisesRegex(ValueError, 'at least .*limit .*IQ .*records .*buffers'):
+            scenario(ram_limit=dt.STREAM_RESERVE)
+        a = scenario(ram_limit=64*1024**2)
+        b = scenario(ram_limit=1024*1024**2)
+        self.assertEqual(a.digest,b.digest)
+        self.assertEqual(a.ram_bytes,b.ram_bytes)
+
     def test_fractional_duration_and_arrivals_round_up_to_samples(self):
         a = scenario(seconds=.10000001)
         self.assertEqual(a.total_samples, 1_000_001)
@@ -379,6 +399,37 @@ class SessionTests(unittest.TestCase):
             finally:
                 release.set()
                 c.close()
+
+    def test_configurable_ram_budget_rejects_bad_values_and_active_changes(self):
+        c, _ = self.controller()
+        for value in (0,63,8193,True,128.5,float('nan'),'1024'):
+            with self.subTest(value=value),self.assertRaises(ValueError):
+                c.set_ram_budget(value)
+        self.assertEqual(c.limits['ram_mib'],512)
+        c.set_ram_budget(1024)
+        self.assertEqual(c.snapshot()['limits']['ram_mib'],1024)
+        c.prepare(.1)
+        self.wait(c)
+        prepared = c.scenario
+        c.set_ram_budget(64)
+        self.assertIs(c.scenario,prepared)
+        c.start(t.HW_ACK,.1,'deterministic')
+        c.next_scenario()
+        with self.assertRaisesRegex(ValueError,'Stop'):
+            c.set_ram_budget(128)
+        c.finish_scenario()
+        self.wait(c)
+        self.assertTrue(c.run_valid)
+
+    def test_lowering_budget_checks_reservation_before_cloning_a_run(self):
+        c, _ = self.controller()
+        c.prepare(.1)
+        self.wait(c)
+        c.scenario = dataclasses.replace(c.scenario,ram_bytes=65*1024**2)
+        c.set_ram_budget(64)
+        with self.assertRaisesRegex(ValueError,'RAM budget'):
+            c.start(t.HW_ACK,.1,'deterministic')
+        self.assertFalse(c.active)
 
     def test_control_rejects_radio_edits_during_scenario(self):
         c = gui.Control(hw_args(gui_demo=False), m)

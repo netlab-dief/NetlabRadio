@@ -462,7 +462,8 @@ The Traffic Generator now defaults to **Repeatable IQ (RAM)**: prepare a
 scenario from the existing stations/profiles, then repeat its frozen IQ using
 one continuous, hardware-timed UHD burst. Playback stays in RAM; optional
 **Save scenario… / Load scenario…** preserve the exact IQ in a `.n80211s` file
-for later sessions. A bounded queue renders silence from sample indices. Failed/underflowed runs
+for later sessions. The default 512 MiB scenario budget is editable in the GUI
+or with `--traffic-ram-mib`. A bounded queue renders silence from sample indices. Failed/underflowed runs
 are invalidated. See [repeatable IQ mode](TRAFFIC_GENERATOR.md#repeatable-iq-mode)
 for memory limits, counters, API and the distinction between software tests
 and pending RF validation on a B200. Live per-frame TX remains available.

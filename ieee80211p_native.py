@@ -1264,6 +1264,7 @@ def main():
     t = p.add_argument_group("IEEE 802.11p traffic generator (GUI tab; transmits only when armed)")
     t.add_argument("--traffic-hw-tx",action="store_true",help="Accepted for compatibility; has no effect")
     t.add_argument("--traffic-no-hw-tx",action="store_true",help="Disable the traffic generator entirely")
+    t.add_argument("--traffic-ram-mib",type=int,default=512,help="Scenario RAM budget in MiB (64..8192; default 512), also editable in the GUI")
     t.add_argument("--traffic-max-duration",type=float,default=30.,help="Maximum traffic generator session in seconds (<=600)")
     t.add_argument("--traffic-max-tx-gain",type=float,default=0.9,help="Highest normalized tx_gain allowed for the traffic generator")
     t.add_argument("--traffic-max-frames",type=int,default=20000,help="Maximum bursts per traffic generator session")
@@ -1284,6 +1285,8 @@ def main():
     for port in (args.tx_port,args.rx_port):
         if not 1<=port<=65535:
             p.error("UDP port must be 1..65535")
+    if not 64<=args.traffic_ram_mib<=8192:
+        p.error("traffic-ram-mib must be in 64..8192 MiB")
     if not 0<args.traffic_max_duration<=600 or not 0<=args.traffic_max_tx_gain<=1 or args.traffic_max_frames<1:
         p.error("traffic-max-duration in (0,600], traffic-max-tx-gain in [0,1], traffic-max-frames >=1")
     logging.basicConfig(level=logging.INFO,format="%(asctime)s %(levelname)s %(message)s")

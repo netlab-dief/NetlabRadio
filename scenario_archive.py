@@ -18,7 +18,13 @@ import its_traffic as traffic
 
 MAGIC = b'N80211S1'
 MAX_METADATA = 64 * 1024**2
-MAX_ARCHIVE = dt.RAM_LIMIT + MAX_METADATA + len(MAGIC) + 4 + 32
+
+
+def max_archive_bytes(ram_limit=dt.RAM_LIMIT):
+    return min(ram_limit, dt.MAX_RAM_MIB * 1024**2) + MAX_METADATA + len(MAGIC) + 4 + 32
+
+
+MAX_ARCHIVE = max_archive_bytes()
 MIME = 'application/octet-stream'
 
 
@@ -74,7 +80,7 @@ def load(stream, size, *, max_duration=600., max_frames=20000, ram_limit=dt.RAM_
 
 
 def _load(stream, size, max_duration, max_frames, ram_limit):
-    _integer(size, len(MAGIC) + 4 + 32, MAX_ARCHIVE, 'archive size')
+    _integer(size, len(MAGIC) + 4 + 32, max_archive_bytes(ram_limit), 'archive size')
     remaining = size
     checksum = hashlib.sha256()
     def read(count, hashed=True):
@@ -118,10 +124,10 @@ def _load(stream, size, max_duration, max_frames, ram_limit):
     for count in drops:
         _integer(count, 0, len(frames), 'drop count')
     station_count = sum(g['count'] for g in config['groups'])
-    reserve = (dt.STREAM_RESERVE + station_count * 65_536 + bins * 4096
-               + len(frames) * dt.RECORD_RESERVE)
-    if reserve > ram_limit:
-        raise ValueError('Scenario exceeds the RAM budget')
+    psdu_bytes = sum(len(row[3]) // 2 for row in frames
+                     if isinstance(row, list) and len(row) == 7 and isinstance(row[3], str))
+    parts = dt.ram_breakdown(station_count, total, len(frames), psdu_bytes, 0)
+    dt.check_ram_budget(parts, ram_limit)
     gen = traffic.Generator(config, None, epoch)
     gen.heap.clear()
     gen.now = total * 100 - 1
@@ -186,9 +192,8 @@ def _load(stream, size, max_duration, max_frames, ram_limit):
         specs.append((uid, offset, samples))
     if seen != planned:
         raise ValueError('Scenario schedule is missing planned frames')
-    reserve += payload_bytes
-    if reserve > ram_limit:
-        raise ValueError('Scenario exceeds the RAM budget')
+    parts['iq'] = payload_bytes
+    reserve = dt.check_ram_budget(parts, ram_limit)
     if remaining != payload_bytes + 32:
         raise ValueError('Scenario archive length does not match its schedule')
     for uid, offset, samples in specs:

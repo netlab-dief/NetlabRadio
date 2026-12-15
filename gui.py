@@ -237,7 +237,8 @@ class Control(logging.Handler):
             max_duration=getattr(args,'traffic_max_duration',30.),
             max_tx_gain=getattr(args,'traffic_max_tx_gain',.9),
             max_frames=getattr(args,'traffic_max_frames',20000),
-            frequency=getattr(args,'freq',5860e6))
+            frequency=getattr(args,'freq',5860e6),
+            ram_mib=getattr(args,'traffic_ram_mib',512))
 
     def radio_state(self):
         with self.lock:
@@ -483,9 +484,8 @@ def make_server(control,port=0):
                 return self.reply(403,{'error':'Unauthorized request'})
             if self.path=='/api/traffic/scenario':
                 try:
-                    import scenario_archive
                     length=int(self.headers.get('Content-Length','0'))
-                    if not 0<length<=scenario_archive.MAX_ARCHIVE:
+                    if not 0<length<=control.traffic.scenario_file_limit():
                         raise ValueError('Scenario file is empty or exceeds the archive size limit')
                     loaded=control.traffic.load_scenario(self.rfile,length)
                     return self.reply(200,{'ok':True,'scenario':loaded})
@@ -508,6 +508,10 @@ def make_server(control,port=0):
                 elif action=='start':control.start()
                 elif action=='stop':control.stop()
                 elif action=='traffic_configure':control.traffic.configure(body.get('settings'))
+                elif action=='traffic_ram_budget':
+                    options=body.get('settings') or {}
+                    if not isinstance(options,dict):raise ValueError('Invalid options')
+                    control.traffic.set_ram_budget(options.get('ram_mib'))
                 elif action=='traffic_prepare':
                     options=body.get('settings') or {}
                     if not isinstance(options,dict):raise ValueError('Invalid options')

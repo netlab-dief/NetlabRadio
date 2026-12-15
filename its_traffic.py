@@ -1139,14 +1139,17 @@ class TrafficController:
     """One transmission session at a time, fed to the modem's TX thread."""
 
     def __init__(self, phy, radio_state=None, rx_spectrum=None, rx_waterfall=None, enabled=True,
-                 max_duration=30., max_tx_gain=.9, max_frames=20000, frequency=5860e6):
+                 max_duration=30., max_tx_gain=.9, max_frames=20000, frequency=5860e6, ram_mib=512):
+        import deterministic_tx as dt
+        dt.ram_limit_bytes(ram_mib)
         self.phy = phy
         self.radio_state = radio_state or (lambda: {})
         self.rx_spectrum = rx_spectrum
         self.rx_waterfall = rx_waterfall
         self.limits = {'enabled': bool(enabled),
                        'max_duration_s': min(HW_DURATION_CAP_S, float(max_duration)),
-                       'max_tx_gain': float(max_tx_gain), 'max_frames': int(max_frames)}
+                       'max_tx_gain': float(max_tx_gain), 'max_frames': int(max_frames),
+                       'ram_mib': int(ram_mib)}
         self.frequency = frequency
         self.lock = threading.RLock()
         self.cond = threading.Condition(self.lock)
@@ -1198,6 +1201,20 @@ class TrafficController:
     def running(self):
         return self.active or self.live_inflight > 0 or (self.thread is not None and self.thread.is_alive())
 
+    def set_ram_budget(self, mib):
+        import deterministic_tx as dt
+        dt.ram_limit_bytes(mib)
+        with self.lock:
+            if self.running():
+                raise ValueError('Stop the generator before changing its RAM budget')
+            self.limits['ram_mib'] = int(mib)
+
+    def scenario_file_limit(self):
+        import deterministic_tx as dt
+        import scenario_archive
+        with self.lock:
+            return scenario_archive.max_archive_bytes(dt.ram_limit_bytes(self.limits['ram_mib']))
+
     def scenario_archive(self):
         import scenario_archive
         with self.lock:
@@ -1209,13 +1226,15 @@ class TrafficController:
 
     def load_scenario(self, stream, size):
         import scenario_archive
+        import deterministic_tx as dt
         with self.cond:
             if self.running():
                 raise ValueError('Stop the generator before loading a scenario')
             # Decode into a separate object: a bad/truncated file cannot replace
             # the previously prepared scenario. Nothing is armed by importing.
             loaded = scenario_archive.load(stream, size,
-                max_duration=self.limits['max_duration_s'], max_frames=self.limits['max_frames'])
+                max_duration=self.limits['max_duration_s'], max_frames=self.limits['max_frames'],
+                ram_limit=dt.ram_limit_bytes(self.limits['ram_mib']))
             self.scenario = loaded
             self.scenario_imported = True
             self.config = loaded.template.cfg
@@ -1259,7 +1278,8 @@ class TrafficController:
             def build():
                 try:
                     scenario = dt.prepare(config, trace, duration, amplitude, self.phy,
-                                          self.limits['max_frames'], self.stop_event)
+                                          self.limits['max_frames'], self.stop_event,
+                                          ram_limit=dt.ram_limit_bytes(self.limits['ram_mib']))
                     with self.cond:
                         if self.stop_event.is_set():
                             self.state = 'stopped'
@@ -1429,6 +1449,8 @@ class TrafficController:
             if mode == 'deterministic':
                 if self.scenario is None:
                     raise ValueError('Prepare a scenario first')
+                import deterministic_tx as dt
+                dt.check_ram_budget({'scenario': self.scenario.ram_bytes}, dt.ram_limit_bytes(self.limits['ram_mib']))
                 if duration is not None:
                     requested = _number(duration, 'duration', .1, HW_DURATION_CAP_S)
                     if math.ceil(requested * SAMPLE_RATE) != self.scenario.total_samples:

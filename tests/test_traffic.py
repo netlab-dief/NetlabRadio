@@ -513,6 +513,19 @@ class HTTPTrafficTests(unittest.TestCase):
         self.assertEqual(state['config'], original.template.cfg)
         self.assertEqual(self.get('/api/traffic/scenario')[0], data)
 
+    def test_ram_budget_endpoint_and_cli_default_reach_controller(self):
+        import scenario_archive
+        self.post('/api/action', {'action':'traffic_ram_budget','settings':{'ram_mib':1024}})
+        state = json.loads(self.get('/api/traffic')[0])
+        self.assertEqual(state['limits']['ram_mib'],1024)
+        self.assertGreater(self.control.traffic.scenario_file_limit(),scenario_archive.MAX_ARCHIVE)
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self.post('/api/action', {'action':'traffic_ram_budget','settings':{'ram_mib':0}})
+        self.assertEqual(ctx.exception.code,400)
+        custom = gui.Control(hw_args(gui_demo=True,traffic_ram_mib=256),m)
+        self.assertEqual(custom.traffic.limits['ram_mib'],256)
+        custom.close()
+
     def test_scenario_io_refuses_invalid_files_and_requires_request_token(self):
         with self.assertRaises(urllib.error.HTTPError) as ctx:
             self.get('/api/traffic/scenario')

@@ -290,6 +290,7 @@ pre{font:11px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--s
   <div class="field"><label for="tg_duration">Duration <small>s</small></label><input id="tg_duration" type="number" min="0.1" step="any" value="10"></div>
   <div class="field"><label for="tg_max_wait">Max queue wait <small>ms</small></label><input id="tg_max_wait" type="number" min="1" max="10000" step="1"></div>
   <div class="field"><label for="tg_mode">Transmission</label><select id="tg_mode"><option value="deterministic" selected>Repeatable IQ (RAM)</option><option value="live">Live generator</option></select></div>
+  <div class="field"><label for="tg_ram_mib">Scenario RAM budget <small>MiB</small></label><input id="tg_ram_mib" type="number" min="64" max="8192" step="64" value="512"></div>
   <button id="tg_prepare">Prepare scenario in RAM</button>
   <button id="tg_cancel_prepare" hidden>Cancel preparation</button>
   <button id="tg_start" class="btn-primary" disabled>Transmit scenario</button>
@@ -769,12 +770,12 @@ TG.dirty=true;
 $('tg_mode').onchange=()=>tgRender();
 const tgPanel=$('tg_duration').closest('section').parentElement;
 tgPanel.addEventListener('input',event=>{
- if(event.target.id==='tg_ack'||event.target.id==='tg_mode'||event.target.id==='tg_scenario_file'||event.target.id.startsWith('tg_wf_'))return;
+ if(event.target.id==='tg_ack'||event.target.id==='tg_mode'||event.target.id==='tg_scenario_file'||event.target.id==='tg_ram_mib'||event.target.id.startsWith('tg_wf_'))return;
  TG.revision=(TG.revision||0)+1;TG.dirty=true;tgRender();
 });
 $('tg_prepare').onclick=async()=>{
  const revision=TG.revision||0,duration=Number($('tg_duration').value);
- try{await action('traffic_configure',tgConfig());await action('traffic_prepare',{duration_s:duration});TG.dirty=(TG.revision||0)!==revision;tgShowError('');tgPoll();}catch(e){tgShowError(e.message);}
+ try{await action('traffic_ram_budget',{ram_mib:Number($('tg_ram_mib').value)});await action('traffic_configure',tgConfig());await action('traffic_prepare',{duration_s:duration});TG.dirty=(TG.revision||0)!==revision;tgShowError('');tgPoll();}catch(e){tgShowError(e.message);}
 };
 $('tg_save_scenario').onclick=async()=>{
  TG.fileBusy=true;tgRender();
@@ -788,7 +789,7 @@ $('tg_load_scenario').onclick=()=>$('tg_scenario_file').click();
 $('tg_scenario_file').onchange=async()=>{
  const file=$('tg_scenario_file').files[0];if(!file)return;
  TG.fileBusy=true;tgRender();
- try{const r=await fetch('/api/traffic/scenario',{method:'POST',headers:{'Content-Type':'application/octet-stream','X-Control-Token':metadata.token},body:file});
+ try{await action('traffic_ram_budget',{ram_mib:Number($('tg_ram_mib').value)});const r=await fetch('/api/traffic/scenario',{method:'POST',headers:{'Content-Type':'application/octet-stream','X-Control-Token':metadata.token},body:file});
   const body=await r.json();if(!r.ok)throw Error(body.error||r.statusText);
   const stateResponse=await fetch('/api/traffic',{cache:'no-store'});if(!stateResponse.ok)throw Error('Could not refresh the loaded scenario');
   TG.state=await stateResponse.json();tgFill(TG.state.config);TG.filled=true;
@@ -800,7 +801,7 @@ $('tg_start').onclick=async()=>{
  if(!$('tg_ack').checked)return;
  const seconds=Number($('tg_duration').value);
  if(!confirm(`Start RF transmission from the B200 for ${seconds} s?\nOnly on an isolated, attenuated bench.`))return;
- try{const mode=$('tg_mode').value;if(mode==='live')await action('traffic_configure',tgConfig());
+ try{const mode=$('tg_mode').value;if(mode==='live')await action('traffic_configure',tgConfig());else await action('traffic_ram_budget',{ram_mib:Number($('tg_ram_mib').value)});
  await action('traffic_start',{acknowledge:TG.state.limits.acknowledge,duration_s:seconds,mode});tgShowError('');tgPoll();}catch(e){tgShowError(e.message);}
 };
 $('tg_stop').onclick=async()=>{try{await action('traffic_stop');}catch(e){tgShowError(e.message);}};
@@ -832,6 +833,7 @@ function tgRender(){
  const elapsed=s.mode==='deterministic'?(s.progress||0)*s.duration_s:sum?sum.elapsed_s:0;
  $('tg_prepare').hidden=!deterministic;$('tg_prepare').disabled=running||!!TG.fileBusy;
  $('tg_load_scenario').disabled=running||!!TG.fileBusy;
+ $('tg_ram_mib').disabled=running||!!TG.fileBusy;
  $('tg_save_scenario').disabled=running||!!TG.fileBusy||!s.scenario;
  $('tg_mode').disabled=running||!!TG.fileBusy;
  $('tg_cancel_prepare').hidden=!preparing;
@@ -848,7 +850,7 @@ function tgRender(){
  $('tg_duration').max=lim.max_duration_s;
  $('tg_refusal').textContent=preparing?'Preparing IQ; no RF transmission.':running?'Scenario active. Stop may leave already queued samples to transmit.':lim.refusal?`Unavailable: ${lim.refusal}`:$('tg_ack').checked?'Ready to transmit.':'Tick the confirmation above to enable Start.';
  $('tg_refusal').className='readiness'+(lim.refusal&&!running?' tg-warn':'');
- $('tg_limits').innerHTML=`<span class="pill">Max duration ${tgFmt(lim.max_duration_s,0)} s</span><span class="pill">TX gain ≤ ${lim.max_tx_gain}</span><span class="pill">Max ${tgInt(lim.max_frames)} bursts</span>`;
+ $('tg_limits').innerHTML=`<span class="pill">Max duration ${tgFmt(lim.max_duration_s,0)} s</span><span class="pill">TX gain ≤ ${lim.max_tx_gain}</span><span class="pill">Max ${tgInt(lim.max_frames)} bursts</span><span class="pill">RAM ${tgInt(lim.ram_mib)} MiB</span>`;
  $('tg_progress').value=s.progress||0;
  $('tg_status').textContent=TG_STATE_LABEL[s.state]||s.state;
  $('tg_error').textContent=s.error||TG.uiError;
@@ -925,7 +927,7 @@ async function tgPollWaterfall(){
 async function tgPoll(){
  if($('tab_traffic').hidden||TG.busy)return;TG.busy=true;
  try{const r=await fetch('/api/traffic',{cache:'no-store'});if(!r.ok)throw Error(`HTTP ${r.status}`);TG.state=await r.json();
-  if(!TG.filled){tgFill(TG.state.config);TG.filled=true;}
+  if(!TG.filled){tgFill(TG.state.config);$('tg_ram_mib').value=TG.state.limits.ram_mib;TG.filled=true;}
   tgRender();tgDrawSpectrum();await tgPollWaterfall();
  }catch(e){$('tg_status').textContent=`Server unreachable: ${e.message}`;}finally{TG.busy=false;}
 }

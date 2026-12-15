@@ -44,11 +44,24 @@ and drops; exceeding the maximum transmitted frame count rejects preparation.
 
 IQ is precoded once and retained as read-only complex64 frame buffers. Silence
 is represented by indices and rendered into 65,536-sample blocks on demand.
-A bounded 16-block queue feeds UHD; no encoder runs during TX. A conservative
-512 MiB reservation covers the frame buffers, template/run records and streaming
-buffers. Preparation fails explicitly if that reservation or the frame-log
-limit would be exceeded; reduce duration or load. This is a scenario allocation
-budget, not a limit on the complete Python process or UHD's internal buffers.
+A bounded 16-block queue feeds UHD; no encoder runs during TX. The scenario
+RAM budget defaults to **512 MiB** and can be set to **64..8192 MiB** in the
+GUI's **Scenario RAM budget** field, or initially with `--traffic-ram-mib`:
+
+```sh
+./avvia.command --traffic-ram-mib 1024
+```
+
+The reservation counts actual IQ bytes and PSDU lengths, plus allowances for
+both template/run records, station state and streaming buffers. Dropped frames
+retain their record/payload allowance but do not allocate IQ. The former fixed
+32 KiB allowance per generated frame was overly conservative and has been
+replaced. Preparation fails explicitly if the selected budget or frame-log
+limit would be exceeded. RAM errors report the partial minimum requirement,
+configured limit and IQ/record/buffer breakdown. Increase the budget or reduce
+duration/load as appropriate. This is a per-scenario allocation budget, not a
+limit on the complete Python process or UHD's internal buffers. Changing the
+budget does not change IQ or the scenario identifier.
 
 The radio reads its own clock and schedules one continuous burst 500 ms ahead.
 Only the first block has a timestamp and SOB; only the last has EOB. There is
@@ -127,8 +140,16 @@ A file created from PCAP replay includes its frozen frames and IQ, so the
 original PCAP is not needed to replay it. To generate a different scenario
 from that trace, upload the source PCAP again.
 
+The RAM budget field is applied when preparing, loading or starting a scenario.
+It can be changed while idle without invalidating the prepared IQ. Lowering it
+below a ready scenario's reservation prevents starting that scenario. Save/load
+use the current budget, including their archive-size limits; the budget itself
+is a local setting and is not frozen into a saved scenario.
+
 API additions (same localhost host/token/origin checks as existing endpoints):
 
+- `traffic_ram_budget` on `/api/action`, settings `{ "ram_mib": 1024 }`, changes
+  the budget while idle. `GET /api/traffic` exposes `limits.ram_mib`.
 - `GET /api/traffic/scenario` downloads the currently prepared/loaded scenario
   with `Content-Disposition` and a filename based on its identifier.
 - `POST /api/traffic/scenario` accepts the binary file as the request body

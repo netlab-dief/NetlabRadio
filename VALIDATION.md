@@ -1,5 +1,21 @@
 # Validation performed
 
+## Scenario RAM accounting correction — December 14, 2026
+
+- Reproduced the reported RAM error with 10 periodic CAM vehicles at 94 Hz,
+  one RSU at 100 Hz and one bus at 10 Hz, duration 10 s, encoding 2 (6 Mbit/s).
+  The old fixed 32 KiB/frame reservation rejected that workload at 512 MiB.
+- Replaced it with actual IQ/PSDU lengths plus a 4 KiB/frame allowance for both
+  record copies and queue/index overhead. The same workload prepares 10,500
+  frames without drops, with 169.7 MiB IQ and a 224.4 MiB total reservation.
+- GUI and CLI now accept a scenario RAM budget of 64..8192 MiB (default 512).
+  Preparation, archive loading, upload size limits and repeat-start validation
+  use the same setting. Errors include the current minimum requirement and
+  component breakdown. Budget changes do not alter waveform identity.
+- Full suite: **115 tests passed**. Regression tests cover the reported 10 s
+  workload, budget validation, active-run rejection, start after lowering the
+  budget and the HTTP setting. No RF transmission was performed.
+
 ## Optional scenario save/load — December 14, 2026
 
 - Full suite: **110 tests passed**. Added archive roundtrips through real files,
