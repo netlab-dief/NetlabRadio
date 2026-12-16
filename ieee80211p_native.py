@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import ctypes as C
 import ctypes.util
+import contextlib
 import dataclasses
 import functools
 import logging
@@ -30,7 +31,7 @@ import zlib
 try:
     import numpy as np
 except ImportError:
-    raise SystemExit("Serve NumPy: python3 -m pip install numpy")
+    raise SystemExit("NumPy is required: python3 -m pip install numpy")
 
 LOG = logging.getLogger("80211p")
 RATES = [  # bits/subcarrier, data bits/symbol, SIGNAL field, puncturing
@@ -57,14 +58,23 @@ SHORT_T = np.fft.ifft(SHORT_F) * (64 / np.sqrt(52))
 PREAMBLE = np.r_[np.tile(SHORT_T[:16], 10), LONG_T[-32:], LONG_T, LONG_T]
 
 
-def scramble(bits, seed):
-    out = np.empty(len(bits), dtype=np.uint8)
-    state = int(seed)
-    for i, bit in enumerate(bits):
+@functools.lru_cache(maxsize=128)
+def scrambler_sequence(seed):
+    """One 127-bit period of the x^7 + x^4 + 1 scrambler output for an initial state."""
+    out = np.empty(127, dtype=np.uint8)
+    state = seed & 127
+    for i in range(127):
         feedback = ((state >> 6) ^ (state >> 3)) & 1
-        out[i] = int(bit) ^ feedback
+        out[i] = feedback
         state = ((state << 1) & 126) | feedback
+    out.flags.writeable = False
     return out
+
+
+def scramble(bits, seed):
+    # The scrambler sequence does not depend on the data: XOR with its period.
+    bits = np.asarray(bits)
+    return bits.astype(np.uint8) ^ np.resize(scrambler_sequence(int(seed) & 127), len(bits))
 
 
 POLARITY = 1 - 2 * scramble(np.zeros(127, dtype=np.uint8), 127).astype(np.int8)
@@ -80,12 +90,16 @@ EXPECT1 = np.stack([PARITY[REG1 & 0o155], PARITY[REG1 & 0o117]], axis=1)
 
 
 def convolutional(bits):
-    state = 0
-    out = np.empty(2 * len(bits), dtype=np.uint8)
-    for i, bit in enumerate(bits):
-        state = ((state << 1) | int(bit)) & 127
-        out[2*i:2*i+2] = PARITY[state & 0o155], PARITY[state & 0o117]
-    return out
+    # Rate-1/2, K=7 encoder. The register holds bit i at weight 1 and bit i-k at
+    # weight 2**k; each output is the parity of the register under a mask.
+    n = len(bits)
+    padded = np.r_[np.zeros(6, dtype=np.uint8), np.asarray(bits).astype(np.uint8) & 1]
+    out = np.zeros((n, 2), dtype=np.uint8)
+    for column, mask in enumerate((0o155, 0o117)):
+        for k in range(7):
+            if mask >> k & 1:
+                out[:, column] ^= padded[6 - k:6 - k + n]
+    return out.ravel()
 
 
 def viterbi(soft, final_zero=False):
@@ -211,9 +225,9 @@ def ofdm(data, first_pilot):
 
 def encode(psdu, encoding=3, seed=93, amplitude=0.15):
     if not 4 <= len(psdu) <= 4095:
-        raise ValueError("PSDU deve includere FCS e avere lunghezza 4..4095")
+        raise ValueError("PSDU must include the FCS and be 4..4095 bytes long")
     if not 1 <= seed <= 127:
-        raise ValueError("Scrambler seed deve essere 1..127")
+        raise ValueError("Scrambler seed must be 1..127")
     _, dbps, rate, _ = RATES[encoding]
     sig = np.zeros(24, dtype=np.uint8)
     sig[:4] = [(rate >> b) & 1 for b in (3, 2, 1, 0)]
@@ -234,7 +248,7 @@ def encode(psdu, encoding=3, seed=93, amplitude=0.15):
 def make_mpdu(payload, sequence=0, src=bytes.fromhex("04e548203bc8"),
               dst=b"\xff"*6, bssid=b"\xff"*6):
     if len(payload) > 1500:
-        raise ValueError("Payload UDP oltre 1500 byte")
+        raise ValueError("UDP payload larger than 1500 bytes")
     frame = struct.pack("<HH", 8, 0) + dst + src + bssid + struct.pack("<H", (sequence & 4095) << 4) + payload
     return frame + struct.pack("<I", zlib.crc32(frame))
 
@@ -319,7 +333,7 @@ class Receiver:
         pair[350:] = 0
         pos = int(np.argmax(pair))
         if pair[pos] < 0.42:
-            raise BadFrame("LTF non trovato")
+            raise BadFrame("LTF not found")
         residual = np.angle(np.vdot(search[pos:pos+64], search[pos+64:pos+128])) / 64
         return pos, coarse + residual
 
@@ -334,7 +348,7 @@ class Receiver:
         h = np.ones(64, dtype=complex)
         h[ACTIVE] = (l1[ACTIVE] + l2[ACTIVE]) / (2 * LONG_F[ACTIVE])
         if np.min(abs(h[PILOT])) < 1e-9:
-            raise BadFrame("Piloti in fading")
+            raise BadFrame("Pilots in fading")
         weights = abs(h[DATA])**2
         weights /= max(float(weights.mean()), 1e-20)
         noise = np.mean(abs(l1[ACTIVE]-l2[ACTIVE])**2) / 2
@@ -401,7 +415,7 @@ class Receiver:
             except BadFrame as exc:
                 self.bad += 1
                 reason = str(exc)
-                key = 'ltf' if reason.startswith('LTF') else 'signal' if reason.startswith('SIGNAL') else 'pilots' if reason.startswith('Piloti') else 'service'
+                key = 'ltf' if reason.startswith('LTF') else 'signal' if reason.startswith('SIGNAL') else 'pilots' if reason.startswith('Pilots') else 'service'
                 self.errors[key] += 1
                 self.discard(32)
                 continue
@@ -424,7 +438,7 @@ class ChannelEqualizer:
     """
     def __init__(self, channel, algorithm=0, l1=None, l2=None):
         if algorithm not in range(4):
-            raise ValueError("Equalizzatore deve essere 0..3")
+            raise ValueError("Equalizer must be 0..3")
         self.h = channel.copy()
         self.algorithm = algorithm
         if algorithm == 2 and l1 is not None:
@@ -477,15 +491,7 @@ class Pcap:
     def __init__(self, path, frequency, sample_rate):
         requested = Path(path).expanduser().resolve()
         self.path = requested
-        suffix = time.strftime('%Y%m%d_%H%M%S')
-        collision = 0
-        while True:
-            try:
-                self.file = self.path.open('xb')
-                break
-            except FileExistsError:
-                collision += 1
-                self.path = requested.with_name(f'{requested.stem}_{suffix}_{collision}{requested.suffix}')
+        self.file = self.path.open('wb')
         self.file.write(struct.pack("<IHHIIII",0xa1b2c3d4,2,4,0,0,65535,127))
         self.file.flush()
         self.frames = self.bad_fcs = 0
@@ -587,6 +593,7 @@ class UHD:
         bind("tx_metadata_make",P(H),B,C.c_int64,D,B,B)
         bind("usrp_get_pp_string",H,C.c_char_p,Z)
         bind("usrp_set_time_now",H,C.c_int64,D,Z)
+        bind("usrp_get_time_now",H,Z,P(C.c_int64),P(D))
         for direction in ("rx","tx"):
             for what in ("rate","bandwidth","normalized_"+direction+"_gain"):
                 name = "usrp_set_"+direction+"_"+what if not what.startswith("normalized") else "usrp_set_"+what
@@ -634,7 +641,7 @@ class Radio:
                 actual = D()
                 self.api.call("usrp_get_"+direction+"_rate",self.usrp,0,C.byref(actual))
                 if abs(actual.value-args.sample_rate)>1:
-                    raise RuntimeError(f"Sample rate {direction} effettivo {actual.value}, richiesto {args.sample_rate}")
+                    raise RuntimeError(f"Sample rate {direction} actual {actual.value}, requested {args.sample_rate}")
                 self.set_bandwidth(direction,args)
                 self.api.call("usrp_set_normalized_"+direction+"_gain",self.usrp,getattr(args,direction+"_gain"),0)
                 self.api.call("usrp_set_"+direction+"_antenna",self.usrp,getattr(args,direction+"_antenna").encode(),0)
@@ -681,8 +688,10 @@ class Radio:
             raise RuntimeError(f"UHD RX metadata error 0x{code.value:x}")
         return iq[:n.value],secs.value+frac.value,code.value
 
-    def transmit(self,iq):
-        iq = np.ascontiguousarray(np.r_[np.zeros(100,np.complex64),iq,np.zeros(1000,np.complex64)],dtype=np.complex64)
+    def transmit(self,iq, padding=(100, 1000)):
+        if getattr(self, 'tx_fault', False):
+            raise RuntimeError('TX fault: stop and reopen the radio')
+        iq = np.ascontiguousarray(np.r_[np.zeros(padding[0],np.complex64),iq,np.zeros(padding[1],np.complex64)],dtype=np.complex64)
         # UHD fragments this buffer and applies EOB to its last fragment. Sending
         # EOB in a later Python call can leave the device waiting for samples.
         pointers = (H*1)(iq.ctypes.data)
@@ -705,7 +714,145 @@ class Radio:
                 event = {2:"underflow (TX buffer emptied)",4:"sequence error",
                          8:"time error",16:"underflow inside packet",32:"sequence error inside burst"}.get(code.value,"unknown event")
                 raise RuntimeError(f"UHD TX async error 0x{code.value:x}: {event}; burst not confirmed")
-        raise RuntimeError("UHD TX: nessun BURST_ACK entro 1 secondo")
+        raise RuntimeError("UHD TX: no BURST_ACK within 1 second")
+
+    def transmit_scenario(self, scenario, cancelled, scheduled=None):
+        """One timed continuous burst. Any discontinuity invalidates the run.
+
+        Only this method consumes async metadata until the final ACK or cleanup.
+        A failed cleanup latches a TX fault; reopen the radio before another TX.
+        """
+        import deterministic_tx as dt
+        if getattr(self, 'tx_fault', False):
+            raise RuntimeError('TX fault: stop and reopen the radio')
+        halt, ack = threading.Event(), threading.Event()
+        blocks = queue.Queue(maxsize=dt.RING_BLOCKS)
+        errors = queue.Queue()
+        metadata = []
+        reader = producer = None
+        ended = False
+        started = False
+        def md(timed=False, secs=0, frac=0., sob=False, eob=False):
+            h = H()
+            self.api.call('tx_metadata_make',C.byref(h),timed,secs,frac,sob,eob)
+            metadata.append(h)
+            return h
+        def send(iq, meta):
+            pointers, n = (H*1)(iq.ctypes.data), Z()
+            self.api.call('tx_streamer_send',self.tx,pointers,len(iq),C.byref(meta),1.,C.byref(n))
+            if n.value != len(iq):
+                raise RuntimeError(f'UHD timed TX short send: {n.value}/{len(iq)}; run invalid')
+        def read_event(timeout):
+            valid = B()
+            self.api.call('tx_streamer_recv_async_msg',self.tx,C.byref(self.asyncmd),timeout,C.byref(valid))
+            if not valid.value:
+                return None
+            code = I()
+            self.api.call('async_metadata_event_code',self.asyncmd,C.byref(code))
+            return code.value
+        def monitor():
+            try:
+                while not halt.is_set():
+                    code = read_event(.02)
+                    if code == 1:
+                        ack.set()
+                    elif code is not None:
+                        errors.put(RuntimeError(f'UHD timed TX async error 0x{code:x}; run invalid'))
+            except BaseException as exc:
+                errors.put(exc)
+        iterator = iter(scenario.blocks(halt))
+        def produce():
+            try:
+                for block in iterator:
+                    while not halt.is_set():
+                        try:
+                            blocks.put(block, timeout=.02)
+                            break
+                        except queue.Full:
+                            pass
+                    if halt.is_set():
+                        return
+            except BaseException as exc:
+                errors.put(exc)
+        try:
+            # Flush old ACKs before establishing the single async reader.
+            for _ in range(256):
+                code = read_event(0.)
+                if code is None:
+                    break
+                if code != 1:
+                    raise RuntimeError(f'UHD stale TX error 0x{code:x}; reopen the radio')
+            else:
+                raise RuntimeError('UHD async queue did not drain')
+            for _ in range(min(dt.RING_BLOCKS, math.ceil(scenario.total_samples / dt.BLOCK))):
+                blocks.put(next(iterator))
+            if cancelled():
+                raise InterruptedError('Scenario interrupted before start')
+            producer = threading.Thread(target=produce, daemon=True, name='scenario-iq')
+            producer.start()
+            secs, frac = C.c_int64(), D()
+            self.api.call('usrp_get_time_now',self.usrp,0,C.byref(secs),C.byref(frac))
+            fraction = frac.value + .5
+            full = secs.value + int(fraction)
+            fraction %= 1.
+            first = md(True,full,fraction,True,False)
+            middle = md()
+            last = md(eob=True)
+            reader = threading.Thread(target=monitor, daemon=True, name='scenario-async')
+            self.scenario_threads = (producer, reader)
+            reader.start()
+            deadline = time.monotonic() + .5 + scenario.duration + 2.
+            if scheduled:
+                scheduled(full + fraction, time.monotonic() + .5)
+            sent = 0
+            while sent < scenario.total_samples:
+                if cancelled():
+                    raise InterruptedError('Scenario interrupted; queued samples may still leave the radio')
+                if not errors.empty():
+                    raise errors.get()
+                if time.monotonic() > deadline:
+                    raise RuntimeError('UHD timed TX deadline exceeded; run invalid')
+                try:
+                    block = blocks.get(timeout=.05)
+                except queue.Empty:
+                    continue
+                final = sent + len(block) == scenario.total_samples
+                meta = first if sent == 0 else last if final else middle
+                if sent == 0 and final:
+                    meta = md(True,full,fraction,True,True)
+                started = True
+                send(block,meta)
+                ended = final
+                sent += len(block)
+            while not ack.wait(.02):
+                if cancelled():
+                    raise InterruptedError('Scenario interrupted while awaiting final ACK')
+                if not errors.empty():
+                    raise errors.get()
+                if time.monotonic() > deadline:
+                    raise RuntimeError('UHD timed TX: final BURST_ACK missing; run invalid')
+            if not errors.empty():
+                raise errors.get()
+            return full + fraction
+        finally:
+            # Stop feeding first, then terminate and drain before releasing TX.
+            if started and not ack.is_set():
+                try:
+                    if not ended:
+                        send(np.empty(0,np.complex64),md(eob=True))
+                    if not ack.wait(2.):
+                        self.tx_fault = True
+                except BaseException:
+                    self.tx_fault = True
+            halt.set()
+            for thread in (producer,reader):
+                if thread:
+                    thread.join(timeout=2.)
+                    if thread.is_alive():
+                        self.tx_fault = True
+            # A reader still running must retain its metadata until radio close.
+            for h in metadata:
+                self.api.call('tx_metadata_free',C.byref(h))
 
     def set_bandwidth(self,direction,args):
         requested=getattr(args,'rf_bandwidth',0)
@@ -729,7 +876,7 @@ class Radio:
                 actual = D()
                 self.api.call("usrp_get_"+direction+"_rate",self.usrp,0,C.byref(actual))
                 if abs(actual.value-args.sample_rate)>1:
-                    raise RuntimeError(f"Sample rate {direction} effettivo {actual.value}")
+                    raise RuntimeError(f"Sample rate {direction} actual {actual.value}")
             if {"sample_rate","rf_bandwidth"} & changed:
                 self.set_bandwidth(direction,args)
             if direction+"_gain" in changed:
@@ -740,6 +887,9 @@ class Radio:
                 self.api.call("usrp_set_"+direction+"_freq",self.usrp,C.byref(req),0,C.byref(result))
 
     def close(self):
+        if any(t.is_alive() for t in getattr(self, 'scenario_threads', ())):
+            LOG.error('Scenario worker still running; retaining UHD handles')
+            return
         for kind,h in reversed(self.handles):
             try:
                 self.api.call(kind+"_free",C.byref(h))
@@ -762,7 +912,7 @@ def run(args, control=None):
     stop = control.stop_event if control is not None else threading.Event()
     failures = queue.Queue()
     iq_queue = queue.Queue(maxsize=args.queue_blocks)
-    counters = dict(rx=0,tx=0,overflow=0,dropped=0,crc_or_sync=0,detected=0,ltf=0,signal=0,service=0,fcs=0,pilots=0,decode_ms=0,decode_load=0)
+    counters = dict(rx=0,tx=0,traffic_tx=0,overflow=0,dropped=0,crc_or_sync=0,detected=0,ltf=0,signal=0,service=0,fcs=0,pilots=0,decode_ms=0,decode_load=0)
     if threading.current_thread() is threading.main_thread():
         for sig in (signal.SIGINT,signal.SIGTERM):
             signal.signal(sig,lambda *_: stop.set())
@@ -876,15 +1026,82 @@ def run(args, control=None):
                     except socket.timeout:
                         continue
                     if len(payload)>1500:
-                        LOG.warning("Scartato payload UDP %d B (>1500)",len(payload))
+                        LOG.warning("Dropped UDP payload %d B (>1500)",len(payload))
                         continue
-                    with tx_lock:
+                    traffic = getattr(control, 'traffic', None) if control is not None else None
+                    if traffic is not None and traffic.active and traffic.mode == 'deterministic':
+                        LOG.warning('Dropped UDP payload: deterministic scenario owns TX')
+                        continue
+                    # Never leave a received UDP frame waiting behind a whole
+                    # scenario: acquire nonblocking and discard during ownership.
+                    acquired = False
+                    while not stop.is_set():
+                        if traffic is not None and traffic.active and traffic.mode == 'deterministic':
+                            break
+                        if tx_lock.acquire(timeout=.02):
+                            acquired = True
+                            break
+                    if not acquired:
+                        LOG.warning('Dropped UDP payload: TX reserved or stopping')
+                        continue
+                    try:
+                        if traffic is not None and traffic.active and traffic.mode == 'deterministic':
+                            LOG.warning('Dropped UDP payload: deterministic scenario owns TX')
+                            continue
                         psdu = make_mpdu(payload,seq,args.src,args.dst,args.bssid)
                         radio.transmit(encode(psdu,args.encoding,seq%127+1,args.amplitude))
                         seq = (seq+1)%4096
                         counters["tx"] += 1
+                    finally:
+                        tx_lock.release()
                     LOG.info("TX payload %d B",len(payload))
             start(transmit_worker)
+            traffic = getattr(control,'traffic',None) if control is not None else None
+            if traffic is not None:
+                def traffic_tx_worker():
+                    # Bursts from the traffic generator: only while an armed session
+                    # is active; limits are re-checked before every burst.
+                    while not stop.is_set():
+                        scenario = traffic.next_scenario()
+                        if scenario is not None:
+                            try:
+                                with tx_lock:
+                                    refusal = traffic.check(args)
+                                    if refusal:
+                                        raise RuntimeError(refusal)
+                                    if not traffic.scenario_imported and args.amplitude != scenario.amplitude:
+                                        raise RuntimeError('Amplitude changed: prepare the scenario again')
+                                    radio.transmit_scenario(scenario,
+                                        lambda: stop.is_set() or traffic.stop_event.is_set(),
+                                        traffic.scenario_scheduled)
+                                traffic.finish_scenario()
+                                counters['traffic_tx'] += len(scenario.entries)
+                            except Exception as exc:
+                                traffic.finish_scenario(exc)
+                                LOG.warning('Deterministic scenario invalid: %s', exc)
+                            continue
+                        frame = traffic.next_burst(0.1)
+                        if frame is None:
+                            continue
+                        try:
+                            with tx_lock:
+                                refusal = traffic.check(args)
+                                if not refusal:
+                                    iq = encode(frame.psdu,frame.encoding,frame.seed,args.amplitude)
+                                    started = time.time()
+                                    from its_traffic import tx_padding
+                                    radio.transmit(iq, padding=tx_padding(traffic.config, args.sample_rate))
+                                    counters["traffic_tx"] += 1
+                        except Exception as exc:
+                            traffic.refused(frame, str(exc))
+                            raise
+                        # Keep controller callbacks outside TX ownership: radio
+                        # reconfiguration takes the controller lock first.
+                        if refusal:
+                            traffic.refused(frame,refusal)
+                        else:
+                            traffic.transmitted(frame,started)
+                start(traffic_tx_worker)
         LOG.info("Mode %s, %.3f MHz, %.1f MS/s; Ctrl-C to stop",args.mode,args.freq/1e6,args.sample_rate/1e6)
         LOG.info("UDP TX %s:%d -> radio; radio -> UDP %s:%d; PCAP %s",args.tx_host,args.tx_port,args.rx_host,args.rx_port,args.pcap)
         if control is not None:
@@ -894,41 +1111,49 @@ def run(args, control=None):
         while not stop.wait(0.1):
             if control is not None:
                 control.stats(counters,iq_queue.qsize())
-                try:
-                    settings = control.commands.get_nowait()
-                except queue.Empty:
-                    settings = None
-                if settings:
-                    changed = {k for k,v in settings.items() if getattr(args,k,None)!=v}
-                    if changed:
-                        reconfiguring.set()
-                        with capture_lock,decode_lock,tx_lock:
-                            reset = bool(changed & {"freq","sample_rate","rf_bandwidth","lo_offset","chan_est","rx_antenna"})
-                            if radio.rx and reset:
-                                radio.command(False)
-                            for k,v in settings.items():
-                                setattr(args,k,v)
-                            radio.reconfigure(args,changed)
-                            if radio.rx:receiver.keep_bad_fcs = args.save_bad_fcs
-                            if radio.rx and reset:
-                                while not iq_queue.empty():
-                                    try:
-                                        iq_queue.get_nowait()
-                                    except queue.Empty:
-                                        break
-                                receiver.reset()
-                                receiver.rate = args.sample_rate
-                                receiver.chan_est = args.chan_est
-                                pcap.frequency,pcap.rate = args.freq,args.sample_rate
-                                radio.command(True)
-                        reconfiguring.clear()
-                        control.radio_info(radio)
-                        control.applied(settings,reset)
+                traffic_guard = getattr(control, 'traffic', None)
+                with (traffic_guard.lock if traffic_guard is not None else contextlib.nullcontext()):
+                    try:
+                        settings = control.commands.get_nowait()
+                    except queue.Empty:
+                        settings = None
+                    if settings:
+                        changed = {k for k,v in settings.items() if getattr(args,k,None)!=v}
+                        if changed:
+                            if traffic_guard is not None and traffic_guard.active and traffic_guard.mode == 'deterministic':
+                                LOG.warning('Rejected radio settings during deterministic scenario')
+                                continue
+                            reconfiguring.set()
+                            with capture_lock,decode_lock,tx_lock:
+                                reset = bool(changed & {"freq","sample_rate","rf_bandwidth","lo_offset","chan_est","rx_antenna"})
+                                if radio.rx and reset:
+                                    radio.command(False)
+                                for k,v in settings.items():
+                                    setattr(args,k,v)
+                                radio.reconfigure(args,changed)
+                                if radio.rx:receiver.keep_bad_fcs = args.save_bad_fcs
+                                if radio.rx and reset:
+                                    while not iq_queue.empty():
+                                        try:
+                                            iq_queue.get_nowait()
+                                        except queue.Empty:
+                                            break
+                                    receiver.reset()
+                                    receiver.rate = args.sample_rate
+                                    receiver.chan_est = args.chan_est
+                                    pcap.frequency,pcap.rate = args.freq,args.sample_rate
+                                    radio.command(True)
+                            reconfiguring.clear()
+                            control.radio_info(radio)
+                            control.applied(settings,reset)
             if time.monotonic()>=next_log:
-                LOG.info("Contatori %s; coda IQ %d/%d",counters,iq_queue.qsize(),args.queue_blocks)
+                LOG.info("Counters %s; IQ queue %d/%d",counters,iq_queue.qsize(),args.queue_blocks)
                 next_log = time.monotonic()+5
     finally:
         stop.set()
+        traffic = getattr(control, 'traffic', None) if control is not None else None
+        if traffic is not None:
+            traffic.radio_stopped()
         if radio.rx:
             try:
                 radio.command(False)
@@ -938,7 +1163,7 @@ def run(args, control=None):
             t.join(timeout=10)
         if any(t.is_alive() for t in threads):
             # Never free C handles while a worker is still using them.
-            LOG.error("Worker ancora attivo; uscita senza liberare handle UHD")
+            LOG.error("Worker still running; exiting without releasing UHD handles")
         else:
             radio.close()
             if pcap:
@@ -946,25 +1171,25 @@ def run(args, control=None):
                 if control is not None:control.capture_status(pcap.status())
             for s in sockets:
                 s.close()
-        LOG.info("Contatori finali %s",counters)
+        LOG.info("Final counters %s",counters)
         if control is not None:control.stats(counters,iq_queue.qsize())
     if not failures.empty():
-        raise RuntimeError("Worker fallito") from failures.get()
+        raise RuntimeError("Worker failed") from failures.get()
 
 
 def extract_payload(mpdu):
     if len(mpdu)<24:
-        raise ValueError("MPDU troppo corto")
+        raise ValueError("MPDU too short")
     fc = int.from_bytes(mpdu[:2],"little")
     if (fc>>2)&3 != 2 or fc & 0x4000:
-        raise ValueError("--rx-payload-only richiede frame DATA non cifrati")
+        raise ValueError("--rx-payload-only requires unencrypted DATA frames")
     hdr = 24 + (6 if fc&0x300==0x300 else 0)
     if fc & 0x80:
         hdr += 2
         if fc & 0x8000:
             hdr += 4
     if len(mpdu)<hdr:
-        raise ValueError("Header DATA incompleto")
+        raise ValueError("Incomplete DATA header")
     return mpdu[hdr:]
 
 
@@ -1009,15 +1234,13 @@ def main():
     p.add_argument("--device",default="type=b200")
     p.add_argument("--uhd-library")
     p.add_argument("--rx-gain",type=float,default=0.75,help="Normalized gain, 0..1")
-    p.add_argument("--tx-gain",type=float,default=1.0,help="Normalized gain, 0..1")
+    p.add_argument("--tx-gain",type=float,default=0.9,help="Normalized gain, 0..1")
     p.add_argument("--rx-antenna",choices=('RX2','TX/RX'),default="RX2",help="Receive connector: match the physical antenna; TX uses TX/RX")
     p.add_argument("--tx-antenna",choices=('TX/RX',),default="TX/RX")
     p.add_argument("--lo-offset",type=float,default=0)
     p.add_argument("--encoding",type=int,choices=range(8),default=3)
     p.add_argument("--chan-est",type=int,choices=range(4),default=0)
-    p.add_argument("--pdu-length",type=int,default=500,help="Original control with no generator connected")
-    p.add_argument("--interval",type=int,default=1000,help="Original control with no generator connected")
-    p.add_argument("--amplitude",type=float,default=0.15)
+    p.add_argument("--amplitude",type=float,default=0.3,help="Digital RMS level of TX bursts (fraction of DAC full scale); peaks are kept below 0.95, so values above ~0.31 change nothing")
     p.add_argument("--threshold",type=float,default=0.72)
     p.add_argument("--src",type=parse_mac,default=bytes.fromhex("04e548203bc8"))
     p.add_argument("--dst",type=parse_mac,default=b"\xff"*6)
@@ -1031,6 +1254,13 @@ def main():
     p.add_argument("--save-bad-fcs",action='store_true',help='Also save reconstructed bad-FCS frames, marked in Radiotap; never forwarded over UDP')
     p.add_argument("--block-size",type=int,default=65536)
     p.add_argument("--queue-blocks",type=int,default=32)
+    t = p.add_argument_group("IEEE 802.11p traffic generator (GUI tab; transmits only when armed)")
+    t.add_argument("--traffic-hw-tx",action="store_true",help="Accepted for compatibility; has no effect")
+    t.add_argument("--traffic-no-hw-tx",action="store_true",help="Disable the traffic generator entirely")
+    t.add_argument("--traffic-ram-mib",type=int,default=512,help="Scenario RAM budget in MiB (64..8192; default 512), also editable in the GUI")
+    t.add_argument("--traffic-max-duration",type=float,default=30.,help="Maximum traffic generator session in seconds (<=600)")
+    t.add_argument("--traffic-max-tx-gain",type=float,default=0.9,help="Highest normalized tx_gain allowed for the traffic generator")
+    t.add_argument("--traffic-max-frames",type=int,default=20000,help="Maximum bursts per traffic generator session")
     args = p.parse_args()
     if not math.isfinite(args.freq) or not 70e6<=args.freq<=6e9:
         p.error('freq must be between 70e6 and 6e9 Hz')
@@ -1048,6 +1278,10 @@ def main():
     for port in (args.tx_port,args.rx_port):
         if not 1<=port<=65535:
             p.error("UDP port must be 1..65535")
+    if not 64<=args.traffic_ram_mib<=8192:
+        p.error("traffic-ram-mib must be in 64..8192 MiB")
+    if not 0<args.traffic_max_duration<=600 or not 0<=args.traffic_max_tx_gain<=1 or args.traffic_max_frames<1:
+        p.error("traffic-max-duration in (0,600], traffic-max-tx-gain in [0,1], traffic-max-frames >=1")
     logging.basicConfig(level=logging.INFO,format="%(asctime)s %(levelname)s %(message)s")
     if args.self_test:
         self_test()

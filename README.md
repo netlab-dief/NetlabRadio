@@ -5,18 +5,45 @@ browser GUI. It does not import GNU Radio, gr-foo, gr-ieee802-11, Gqrx or
 gr-fosphor. Numba is optional and accelerates Viterbi decoding; the launcher
 attempts to install it once.
 
+## IEEE 802.11p Traffic Generator
+
+The GUI has a second mode, **Traffic Generator** (switch in the header), that
+transmits vehicular network traffic from up to 512 virtual ITS stations
+through the B200, each station with its own MAC address and Station ID. It
+builds valid 802.11p frames (QoS Data in OCB mode, LLC/SNAP, GeoNetworking
+single-hop broadcast, BTP-B and synthetic CAMs or opaque payloads) and
+replays PCAP/pcapng traces. Periodic, randomized (Poisson/jitter), ETSI CAM
+triggering and trace-based models are available, with static, step and ramp
+workloads. Each frame is sent when it is generated; while the radio is busy,
+waiting frames leave in access-category order (AC_VO first). The mode reports
+generated, transmitted and dropped frames and measured RF occupancy
+separately, with per-station statistics, plots, RX spectrum/waterfall, PCAP
+and CSV export.
+
+Transmission is intended for isolated, attenuated lab setups: each session is
+started in that mode with a confirmation checkbox and is bounded in duration,
+frame count and TX gain (`--traffic-no-hw-tx` disables the generator). One
+SDR is not equivalent to many independent radios. See
+[TRAFFIC_GENERATOR.md](TRAFFIC_GENERATOR.md) for the frame format, models,
+transmission order, safeguards and limitations. It contains no DCC logic.
+
+```sh
+./avvia.command --mode trx --tx-gain 0.3       # then switch to Traffic Generator mode
+```
+
 ## Manual frequency and bandwidth controls
 
 The GUI now accepts numeric radio settings, with the original channel and
-5/10/20 MS/s preset menus retained as shortcuts:
+5/10/20 MS/s preset menus retained as shortcuts (plus wide-span spectrum presets
+at 30.72, 40, 50, 56 and 61.44 MS/s, the B200 maximum):
 
 | GUI field | Unit | Accepted input |
 |---|---|---|
-| `Frequenza` | MHz | 70..6000, including values outside the preset channels |
+| `Center frequency` | MHz | 70..6000, including values outside the preset channels |
 | `Sample rate` | MS/s | 0.0625..61.44, subject to actual UHD/device support |
-| `Filtro RF` | MHz | 0 = automatic, or 0.2..56 for the analog filter |
+| `Analog RF filter` | MHz | 0 = automatic, or 0.2..56 for the analog filter |
 
-Use **Applica frequenza e banda**, press Enter, or leave a numeric field to
+Use **Apply frequency & bandwidth**, press Enter, or leave a numeric field to
 apply an edit. Radio settings are not submitted for every partially typed
 number. The applied-settings line shows the active center/sample rate, plus
 the RX/TX analog bandwidth read back from UHD when hardware is available.
@@ -53,8 +80,8 @@ and [UHD B2x0 manual](https://files.ettus.com/manual/page_usrp_b200.html).
 
 ## Waterfall spectrogram
 
-The **Spettrogramma waterfall** checkbox shows a spectrogram below the spectrum
-plot, enabled by default. The horizontal axis stays centered on the selected
+The **Waterfall** card (its **Show** checkbox is enabled by default) displays a
+spectrogram below the spectrum plot. The horizontal axis stays centered on the selected
 RF frequency, the newest FFT appears at the top, and color represents the
 digital level in dBFS/bin. This view is independent of packet decoding and
 does not require valid 802.11p frames.
@@ -62,7 +89,7 @@ does not require valid 802.11p frames.
 - Choose a visible history of **5, 10 or 30 seconds**.
 - Set **Min dBFS/bin** and **Max** to adjust the color range; Min must be lower
   than Max. The initial range is −100 to −20 dBFS/bin.
-- **Pausa waterfall** freezes only this display. The radio and other plots
+- **Pause** in the waterfall card freezes only this display. The radio and other plots
   continue running. The existing amplitude pause also pauses the waterfall.
 - Hiding or pausing the display leaves the backend's bounded history active;
   resuming retrieves the available rows, up to the last 30 seconds.
@@ -81,16 +108,16 @@ receiver, clears the history to avoid mixing incompatible frequency axes.
 
 ### Interactive 3D spectrogram
 
-Click **Apri spettrogramma 3D** below the waterfall controls to open a resizable
+Click **Open 3D spectrogram** in the waterfall card to open a resizable
 3D window. The surface shows RF frequency in MHz, time relative to the latest
 FFT, and digital level in dBFS/bin as both height and color. Drag the surface
 to rotate it; use the mouse wheel or the **+ / −** buttons to zoom.
-**Ripristina vista** resets the camera; **Chiudi** or Escape closes the window.
+**Reset view** resets the camera; **Close** or Escape closes the window.
 
 The window has its own **5 / 10 / 30 s** duration and **Min / Max dBFS/bin**
-range. Heights outside this range are clipped. **Pausa 3D** freezes its data
+range. Heights outside this range are clipped. **Pause 3D** freezes its data
 and frequency axis while still allowing rotation, zoom and scale changes.
-The radio and 2D plots continue running. **Pausa ampiezza** also freezes 3D.
+The radio and 2D plots continue running. **Pause** in the received-signal card also freezes 3D.
 The 3D window continues receiving FFTs when the 2D waterfall is hidden or paused.
 After resuming, it retrieves the backend's available history (up to 30 seconds).
 A retune or acquisition reset clears live history; a paused view keeps its
@@ -144,25 +171,22 @@ those in `SDR/ieee80211p.py`:
 
 | Element | Implementation |
 |---|---|
-| `tx_gain` | Slider and numeric value, 0..1, step 0.01, default 1 |
-| `samp_rate` | Numeric MS/s input; 5 / 10 / 20 presets retained, default 10 |
+| `tx_gain` | Slider and numeric value, 0..1, step 0.01, default 0.9 |
+| `samp_rate` | Numeric MS/s input; 5 / 10 / 20 presets retained, plus 30.72 / 40 / 50 / 56 / 61.44 for wide-span spectrum viewing; default 10 |
 | `lo_offset` | 0 / 6000000 / 11000000 Hz |
 | RX `gain` | Slider and numeric value, 0..1, step 0.01, default 0.75 |
 | `freq` | Numeric MHz input, plus the same 67 channel/frequency/11a-g-p presets |
-| `encoding` | The same eight BPSK, QPSK, 16QAM and 64QAM radio buttons |
+| `encoding` | **UDP TX encoding**: the same eight BPSK, QPSK, 16QAM and 64QAM radio buttons; applies only to frames built from UDP datagrams (RX detects the rate from SIGNAL) |
 | `chan_est` | LS / LMS / Linear Comb / STA, connected to the decoder |
 | Constellation | Latest 480 samples from the 48 data subcarriers, blue, I/Q axes −2..+2, 100 ms refresh |
-| `pdu_length` | Slider 0..1500, default 500; no generator connected, as in the flowgraph |
-| `interval` | Slider 100..10000, default 1000; no generator connected, as in the flowgraph |
 
 The plot uses equalized symbols before the FCS check, at the same functional
 point as the original `carrier` connection. It can therefore show constellations
 from frames that subsequently fail CRC validation. It does not show raw IQ or
 generate artificial points when the radio is not receiving packets.
 The grid and autoscaling are initially disabled, as in the flowgraph; they can
-be enabled using the controls below the plot. Pause plot (`Pausa grafico`)
-freezes only the display, leaving the radio running. GUI labels remain in Italian;
-their exact text is included below where needed to identify a control.
+be enabled using the controls above the plot. **Pause** freezes only the
+display, leaving the radio running. All GUI labels are in English.
 
 Parameter changes are applied to the modem: changes to frequency, LO, sample
 rate or equalizer restart synchronization, and IQ blocks captured before the
@@ -170,8 +194,8 @@ change are discarded. UHD access is serialized at read/burst boundaries.
 Configuration is not changed while a thread is using the same radio path.
 A UHD error stops the modem and is displayed in the GUI.
 
-Stop (`Ferma`) stops RX/TX; Start (`Avvia`) reopens the radio. Each new capture
-opens a new capture; an existing filename receives a timestamp/collision suffix. Closing the browser tab alone
+**Stop radio** (header) stops RX/TX; **Start radio** reopens the radio. Each new capture
+reuses the configured filename and overwrites any previous capture at that path. Closing the browser tab alone
 does not terminate the server: use Stop, or press Ctrl-C in the terminal to
 close the application as well.
 
@@ -196,8 +220,7 @@ to select one explicitly, and `--no-browser` to open the URL manually.
 
 ### Received signal amplitude
 
-The default view is **Spectrum · center frequency** (`Spettro · frequenza al
-centro banda`): the X axis shows RF frequency in MHz, fixed at
+The default view is **Spectrum (frequency)**: the X axis shows RF frequency in MHz, fixed at
 `freq ± sample_rate/2`. For example, a center frequency of 5860 MHz and a sample
 rate of 10 MS/s give an axis from 5855 to 5865 MHz. A dashed line marks the
 center frequency. Changing `freq` recenters the spectrum; changing the sample
@@ -222,12 +245,11 @@ reset or a change of frequency, sample rate or FFT size. Any LO offset is not
 added to the labels: UHD has already compensated for that offset in the IQ
 samples returned to the application.
 
-For the previous oscilloscope view, select **Amplitude over time** (`Ampiezza
-nel tempo`). Time history is hidden by default and can be enabled with
-**Show time history** (`Mostra storico temporale`). The fixed-window/scrolling
+For the previous oscilloscope view, select **Amplitude over time**. Time history is hidden by default and can be enabled with
+**Level history**. The fixed-window/scrolling
 controls apply only to that history, not to the RF spectrum.
 
-The **Received signal · raw IQ** panel (`Segnale ricevuto · IQ grezzo`) is
+The **Received spectrum / Received signal** panel is
 connected directly to the samples returned by UHD, before the decoding queue
 and packet detection. It also works with noise, non-802.11p transmissions and
 undecodable packets. It does not require valid frames in the constellation plot
@@ -239,26 +261,26 @@ or RX counters.
 - Indicator for I/Q samples close to digital full scale.
 - Independent amplitude-display pause, without stopping RX/TX.
 
-The **Time history** selector (`Storico temporale`), visible when history is
+The **History** selector, visible when history is
 enabled, offers two modes:
 
-- **Fixed window · 0–10 s** (`Finestra fissa · 0–10 s`), the default: each point
+- **Fixed window · 0–10 s**, the default: each point
   stays in the same position, the axis remains at 0–10 seconds, and a new sweep
   starts at the end. The window also restarts after a reset or a new capture.
-- **Scrolling · latest 10 s** (`Scorrimento · ultimi 10 s`): earlier points move
+- **Scrolling · last 10 s**: earlier points move
   left to keep the latest ten seconds visible. The display also advances when
   no new samples arrive; old measurements leave the window after ten seconds.
 
-The **Fixed Y scale** checkbox (`Scala Y fissa`), initially enabled, keeps the
+The **Fixed Y axis** checkbox, initially enabled, keeps the
 upper plot's amplitude range at 0–1.5 on the linear scale, or −120 to +6 dBFS.
 When disabled, the upper limit follows the current peak. History has a separate
-**Scala Y automatica** checkbox, enabled by default, to make small level changes
+**Auto Y axis** checkbox, enabled by default, to make small level changes
 visible. Its range follows the visible RMS/peak values with a minimum span of
 12 dB; disabling it restores −120..+6 dBFS. A dashed cursor marks the most recent
 measurement, and a readout shows the number of points and current levels.
 The fixed-window mode keeps the X axis fixed, while new points keep arriving.
 To freeze the entire amplitude display, use
-**Pause amplitude** (`Pausa ampiezza`); radio data continues to be processed.
+**Pause** in the received-signal card; radio data continues to be processed.
 These display options do not change B200 configuration or capture.
 
 RMS and peak aggregate all blocks read from the radio between updates, at a
@@ -307,10 +329,10 @@ installed by Homebrew directly. Its path can be specified with
 
 The GUI reports the actual absolute capture path, flushed bytes, saved frames
 and open/closed status. The 24-byte header is flushed immediately, even without
-received frames. Existing files are never overwritten; a new timestamp/collision
-suffix is selected atomically if the requested filename already exists.
+received frames. The configured filename is reused and any existing file at that path is overwritten
+when a new capture starts; no timestamp/collision suffix is added.
 
-Enable **Salva anche FCS errati** or pass `--save-bad-fcs` to retain reconstructed
+Enable **Also save frames with bad FCS** or pass `--save-bad-fcs` to retain reconstructed
 frames with invalid CRC. Their original checksum bytes are preserved and the
 Radiotap BADFCS flag is set. Only valid-FCS frames are forwarded over UDP.
 Unreconstructible PHY data cannot be represented as an 802.11 frame.
@@ -335,8 +357,8 @@ change the decoder's symbol clock; this app does not resample to a separate
 | B200 → UDP `127.0.0.1:51001` | Complete MPDU including the MAC header, without FCS, matching the original flowgraph's PHY→UDP connection |
 | B200 → `ieee80211p_rx.pcap` | Frames with FCS and a Radiotap header, readable in Wireshark |
 
-Existing PCAPs are preserved on each start. Use `--pcap different-name.pcap`
-to preserve earlier captures. RX log lines report CFO and an SNR estimate;
+The configured PCAP is overwritten on each start. Use `--pcap different-name.pcap`
+to keep captures under separate names. RX log lines report CFO and an SNR estimate;
 these are not calibrated RSSI measurements.
 
 To forward only the DATA payload to the output port, use `--rx-payload-only`.
@@ -353,7 +375,7 @@ For simultaneous RX and TX, connect the RX antenna to **RX2** and the TX antenna
 to **TX/RX**. The original flowgraph also selected TX/RX for reception; this
 application defaults to RX2 to keep both paths available. For receive-only
 operation, `--mode rx --rx-antenna TX/RX` can be used. The GUI now exposes
-**Porta RX** (RX2 or TX/RX) and **Porta TX** (TX/RX only). RX connector changes
+**RX port** (RX2 or TX/RX) and **TX port** (TX/RX only). RX connector changes
 stop the RX stream, clear queued samples and reset synchronization before
 restarting. TX/RX is the only supported B200 transmit connector.
 
@@ -365,7 +387,10 @@ restarting. TX/RX is the only supported B200 transmit connector.
 ```
 
 Gains are normalized to 0..1, as in the original USRP source/sink blocks.
-The default digital amplitude is 0.15, separate from RF gain. Each TX burst
+The default digital amplitude (`--amplitude`) is 0.3, the RMS level of the
+samples relative to DAC full scale (about −10.5 dBFS), separate from RF gain.
+Bursts whose peak would exceed 0.95 are scaled down, so values above about
+0.31 have no further effect; adjust output power with `tx_gain`. Each TX burst
 has zero padding, and the UHD BURST_ACK is checked. Asynchronous errors and
 timeouts stop the application with an error, without counting a successful TX.
 
@@ -432,6 +457,16 @@ No B200 was detected in the development environment, so USB streaming, RF
 transmission, sensitivity and interoperability with RSUs/OBUs have not been
 validated. An interoperability test must check both directions against an
 independent device, initially at encoding 0 and with low traffic.
+
+The Traffic Generator now defaults to **Repeatable IQ (RAM)**: prepare a
+scenario from the existing stations/profiles, then repeat its frozen IQ using
+one continuous, hardware-timed UHD burst. Playback stays in RAM; optional
+**Save scenario… / Load scenario…** preserve the exact IQ in a `.n80211s` file
+for later sessions. The default 512 MiB scenario budget is editable in the GUI
+or with `--traffic-ram-mib`. A bounded queue renders silence from sample indices. Failed/underflowed runs
+are invalidated. See [repeatable IQ mode](TRAFFIC_GENERATOR.md#repeatable-iq-mode)
+for memory limits, counters, API and the distinction between software tests
+and pending RF validation on a B200. Live per-frame TX remains available.
 
 CSMA/CA, CCA, ACK/SIFS, MAC retransmissions and DCC are not implemented; the
 supplied flowgraph did not implement these protocols either. This application

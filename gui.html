@@ -1,84 +1,385 @@
 <!doctype html>
-<html lang="it">
+<html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>NetlabRadio</title>
 <style>
-:root{font:13px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#181818;background:#ededed;color-scheme:light}
-*{box-sizing:border-box}body{margin:0;padding:12px}main{max-width:1140px;margin:auto}button,select,input{font:inherit;color:inherit}
+:root{
+ --bg:#f2f4f7;--surface:#fff;--surface-2:#f7f8fa;--border:#d8dde4;--border-strong:#b9c1cc;
+ --text:#1a2230;--muted:#5b6676;--faint:#8590a0;
+ --accent:#1764c4;--accent-soft:#e7f0fb;--ok:#1d7f46;--ok-soft:#dff3e6;--warn:#9a5600;--warn-soft:#fff1d4;--danger:#b8322a;--danger-soft:#fde5e2;
+ --radius:8px;--header-h:56px;
+ font:13px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:var(--text);background:var(--bg);color-scheme:light;
+}
+*{box-sizing:border-box}
+body{margin:0}
+button,select,input{font:inherit;color:inherit}
 [hidden]{display:none!important}
-button,select,input[type=number]{background:#fff;border:1px solid #b8b8b8;border-radius:4px;padding:4px 8px}button{cursor:pointer}button:disabled{cursor:default;opacity:.45}
-.toolbar{display:flex;align-items:center;gap:9px;padding:0 0 12px}.toolbar h1{font-size:17px;font-weight:600;margin:0 auto 0 0}.status{padding:5px 9px;background:#ddd;border-radius:4px}.status.active{background:#d7eddb}.status.demo{background:#fff0bd}
-.slider-row{display:grid;grid-template-columns:95px 100px 1fr;gap:12px;align-items:center;min-height:40px}.slider-row input[type=number]{width:100%}input[type=range]{width:100%;accent-color:#1774ce;margin:0}
-.combo-row{display:flex;align-items:center;gap:12px;min-height:39px;flex-wrap:wrap}.combo-row label{width:95px}.combo-row select{min-width:160px}#freq{width:150px}.radio-number{width:150px}
-fieldset{border:1px solid #b8b8b8;border-radius:5px;padding:9px 12px;margin:7px 0 10px}legend{padding:0 5px}fieldset .radios{display:flex;gap:22px;flex-wrap:wrap}.radios label{display:flex;align-items:center;gap:5px;white-space:nowrap}input[type=radio]{accent-color:#1774ce;margin:0}
-.plot-box{position:relative;border:1px solid #aaa;background:#fff;margin:10px 0 6px;height:400px}canvas{width:100%;height:100%;display:block}.plot-tools{display:flex;gap:12px;align-items:center;margin-bottom:3px;font-size:12px}.plot-tools label{display:flex;align-items:center;gap:4px}.plot-tools span{margin-left:auto;color:#555}
-.footer{font-size:12px;color:#555;border-top:1px solid #ccc;padding-top:9px;margin-top:9px;line-height:1.8;overflow-wrap:anywhere}.hint{color:#666;font-size:11px;margin:2px 0 8px 107px}.error{white-space:pre-wrap;background:#ffdfdf;color:#821a1a;border:1px solid #dda4a4;padding:10px;margin:8px 0}.error:empty{display:none}
-.signal-panel{border-top:1px solid #bbb;margin-top:16px;padding-top:10px}.signal-panel h2{font-size:15px;margin:0 0 10px}.signal-panel .plot-box{height:230px}.signal-panel .history-box{height:185px}.signal-levels{display:flex;gap:10px;flex-wrap:wrap;margin:9px 0;font-variant-numeric:tabular-nums}.signal-levels span{background:#fff;border:1px solid #ccc;border-radius:4px;padding:7px 10px}.signal-levels span.warning{background:#ffdfcc;color:#862b00;border-color:#d99b72}.signal-note{font-size:11px;color:#555;line-height:1.6;margin:5px 0 8px}
-.signal-panel .waterfall-box{height:330px}.waterfall-controls{flex-wrap:wrap}.waterfall-controls input[type=number]{width:75px}.color-key{display:flex;align-items:center;gap:10px;font-size:11px;color:#555;margin:5px 0 10px}.color-gradient{height:12px;flex:1;background:linear-gradient(to right,#080c20,#153bb5,#00c9eb,#19d57c,#f7ed35,#f35a20,#fff6df)}
-details{margin-top:8px}pre{font:11px ui-monospace,monospace;background:#fafafa;border:1px solid #ccc;padding:10px;max-height:180px;overflow:auto;white-space:pre-wrap}.metric{font-variant-numeric:tabular-nums}#pending{color:#745712;margin-left:8px}
+h1,h2,h3{margin:0;font-weight:600}
+button,select,input[type=number],input[type=text]{background:var(--surface);border:1px solid var(--border-strong);border-radius:6px;padding:5px 9px;min-height:30px}
+button{cursor:pointer;white-space:nowrap}button:hover:not(:disabled){border-color:var(--accent)}button:disabled{cursor:default;opacity:.45}
+input:focus-visible,select:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+input:disabled,select:disabled{background:var(--surface-2);color:var(--faint)}
+input[type=checkbox],input[type=radio],input[type=range]{accent-color:var(--accent);margin:0}
+.btn-primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}.btn-primary:hover:not(:disabled){background:#1257ab}
+.btn-danger{background:var(--danger);border-color:var(--danger);color:#fff;font-weight:600}.btn-danger:hover:not(:disabled){background:#9c2a23;border-color:#9c2a23}
+.muted{color:var(--muted)}.metric{font-variant-numeric:tabular-nums}
+/* Header */
+.app-header{position:sticky;top:0;z-index:20;height:var(--header-h);display:flex;align-items:center;gap:14px;padding:0 18px;background:#162133;color:#e8eef7;box-shadow:0 1px 0 #0003}
+.brand{display:flex;flex-direction:column;line-height:1.15;margin-right:6px}.brand h1{font-size:16px}.brand span{font-size:11px;color:#9fb0c7}
+.mode-switch{display:flex;background:#0d1522;border:1px solid #2c3b52;border-radius:8px;padding:3px;gap:3px}
+.mode-switch button{background:transparent;border:0;color:#b9c6d8;border-radius:6px;padding:5px 14px;min-height:28px;font-weight:500}
+.mode-switch button:hover:not(:disabled){color:#fff}.mode-switch button[aria-selected=true]{background:#e8eef7;color:#162133;font-weight:600}
+.header-spacer{flex:1}
+.radio-controls{display:flex;align-items:center;gap:8px}.radio-controls button{background:#24344d;border-color:#3a4d6a;color:#e8eef7}.radio-controls button:hover:not(:disabled){border-color:#8fb4e8}
+.status{display:inline-flex;align-items:center;gap:7px;padding:4px 10px;border-radius:999px;background:#2a3a52;color:#d2dceb;font-size:12px;font-weight:500;max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.status::before{content:"";width:8px;height:8px;border-radius:50%;background:#8a97aa;flex:none}
+.status.active{background:#173f2b;color:#c6f0d6}.status.active::before{background:#3ccf7a}
+.status.demo{background:#4a3b12;color:#ffe6a3}.status.demo::before{background:#f2c037}
+.status.error{background:#4d1d1a;color:#ffc9c3}.status.error::before{background:#ff6b5e}
+/* Layout */
+main{max-width:1480px;margin:0 auto;padding:16px 18px 32px}
+.error{white-space:pre-wrap;background:var(--danger-soft);color:#7d1b14;border:1px solid #efb1aa;border-radius:var(--radius);padding:10px 12px;margin:0 0 12px}.error:empty{display:none}
+.workspace{display:grid;grid-template-columns:minmax(300px,360px) minmax(0,1fr);gap:16px;align-items:start}
+.column{display:flex;flex-direction:column;gap:14px;min-width:0}
+.controls{position:sticky;top:calc(var(--header-h) + 16px);max-height:calc(100vh - var(--header-h) - 32px);overflow:auto;padding-right:2px}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:14px 16px;min-width:0}
+.card-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px}.card-head h2{font-size:14px;margin-right:auto}.card-head .sub{font-size:12px;color:var(--muted)}
+details.card>summary{cursor:pointer;font-weight:600;font-size:14px;list-style:none;display:flex;align-items:center;gap:8px}
+details.card>summary::-webkit-details-marker{display:none}details.card>summary::before{content:"▸";color:var(--muted);transition:transform .15s}details.card[open]>summary::before{transform:rotate(90deg)}
+details.card[open]>summary{margin-bottom:10px}details.card>summary .sub{font-weight:400;font-size:12px;color:var(--muted)}
+.grid-2{display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:14px}
+.note{font-size:12px;color:var(--muted);line-height:1.55;margin:8px 0 0}
+.note b{color:var(--text);font-weight:600}
+/* Fields */
+.field{margin:0 0 12px}.field:last-child{margin-bottom:0}
+.field>label,.field>.label{display:flex;justify-content:space-between;gap:8px;font-weight:500;margin-bottom:4px}.field>label small,.field>.label small{font-weight:400;color:var(--faint)}
+.input-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.input-row input[type=number]{width:110px}.input-row select{flex:1;min-width:0}
+.unit{color:var(--muted);font-size:12px;min-width:34px}
+.slider{display:grid;grid-template-columns:1fr 76px;gap:10px;align-items:center}.slider input[type=number]{width:100%}
+.hint{font-size:11.5px;color:var(--faint);margin:4px 0 0;line-height:1.45}
+.check{display:flex;align-items:center;gap:7px;cursor:pointer}.field>label.check{justify-content:flex-start;font-weight:400;margin:6px 0 0}
+.file-pick{display:inline-flex;align-items:center;background:var(--surface);border:1px solid var(--border-strong);border-radius:6px;padding:5px 9px;min-height:30px;cursor:pointer}.file-pick:hover{border-color:var(--accent)}.file-pick:focus-within{outline:2px solid var(--accent);outline-offset:1px}
+.file-name{font-size:12px;color:var(--muted);max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.radios{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}
+.radios label{display:flex;align-items:center;gap:7px;padding:5px 8px;border:1px solid var(--border);border-radius:6px;cursor:pointer;white-space:nowrap;font-size:12.5px}
+.radios label:has(input:checked){border-color:var(--accent);background:var(--accent-soft);color:#0f4a94;font-weight:500}
+.apply-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:4px}#pending{color:var(--warn);font-size:12px}
+.applied{font-size:12px;color:var(--muted);background:var(--surface-2);border:1px solid var(--border);border-radius:6px;padding:7px 9px;margin-top:10px;line-height:1.5;font-variant-numeric:tabular-nums}
+.subhead{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.05em;color:var(--faint);margin:14px 0 8px}.subhead:first-child{margin-top:0}
+/* Stats */
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}
+.stat{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:10px 12px;font-variant-numeric:tabular-nums;min-width:0}
+.stat .k{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}.stat .v{font-size:22px;font-weight:600;margin-top:2px}
+.stat.bad .v{color:var(--danger)}.stat.good .v{color:var(--ok)}
+.stat-detail{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;line-height:1.6;overflow-wrap:anywhere}
+.last-frame{font-size:12.5px;font-variant-numeric:tabular-nums;padding:7px 10px;border-radius:6px;background:var(--accent-soft);color:#0f4a94}
+/* Plots */
+.plot-box{position:relative;border:1px solid var(--border);border-radius:6px;background:#fff;overflow:hidden;height:340px}
+canvas{width:100%;height:100%;display:block}
+.plot-tools{display:flex;gap:6px 14px;align-items:center;flex-wrap:wrap;margin:0 0 8px;font-size:12px}.plot-tools label{display:flex;align-items:center;gap:5px}.plot-tools .status-text{margin-left:auto;color:var(--muted)}
+.plot-tools input[type=number]{width:72px}
+.constellation-box{height:380px}.amplitude-box{height:300px}.history-box{height:185px;margin-top:10px}.waterfall-box{height:300px}
+.signal-levels{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 8px;font-variant-numeric:tabular-nums;font-size:12px}
+.signal-levels span{background:var(--surface-2);border:1px solid var(--border);border-radius:999px;padding:3px 10px}.signal-levels span.warning{background:var(--warn-soft);color:var(--warn);border-color:#e7c27d}
+.color-key{display:flex;align-items:center;gap:10px;font-size:11px;color:var(--muted);margin:8px 0 0}.color-gradient{height:10px;flex:1;border-radius:3px;background:linear-gradient(to right,#080c20,#153bb5,#00c9eb,#19d57c,#f7ed35,#f35a20,#fff6df)}
+pre{font:11px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--surface-2);border:1px solid var(--border);border-radius:6px;padding:10px;max-height:240px;overflow:auto;white-space:pre-wrap;margin:8px 0 0}
+.paths{font-size:12px;color:var(--muted);line-height:1.7;overflow-wrap:anywhere}
+/* 3D spectrogram dialog (dark) */
 .spectrogram-window{position:fixed;inset:0;width:min(1150px,96vw);height:min(780px,94vh);padding:18px;border:1px solid #32455f;border-radius:14px;background:#0b1220;color:#dbe7f7;box-shadow:0 24px 90px #0009;resize:both;overflow:auto}
-.spectrogram-window::backdrop{background:#02071299;backdrop-filter:blur(4px)}.spectrogram-window h2{font-size:18px;margin:0 auto 0 0}.spectrogram-window .toolbar{padding-bottom:14px}.spectrogram-window button,.spectrogram-window select,.spectrogram-window input[type=number]{background:#17243a;color:#e0ecff;border-color:#3b506d}.spectrogram-window input[type=number]{width:72px}.spectrogram-window .plot-tools{flex-wrap:wrap;gap:12px}.spectrogram-window .scene{height:calc(100% - 190px);min-height:240px;margin-top:12px}.spectrogram-window canvas{touch-action:none;cursor:grab}.spectrogram-window canvas:active{cursor:grabbing}.spectrogram-window p{font-size:12px;color:#a6bbd6;line-height:1.6;margin:8px 0}.spectrogram-window .color-key,.spectrogram-window .plot-tools span{color:#b8cbe3}
-@media(max-width:650px){body{padding:8px}.slider-row{grid-template-columns:75px 75px 1fr;gap:7px}.toolbar{flex-wrap:wrap}fieldset .radios{gap:13px}.plot-box{height:320px}.hint{margin-left:0}.plot-tools{flex-wrap:wrap}}
+.spectrogram-window::backdrop{background:#02071299;backdrop-filter:blur(4px)}
+.spectrogram-window .toolbar{display:flex;align-items:center;gap:9px;padding-bottom:14px}.spectrogram-window h2{font-size:18px;margin:0 auto 0 0}
+.spectrogram-window button,.spectrogram-window select,.spectrogram-window input[type=number]{background:#17243a;color:#e0ecff;border-color:#3b506d}.spectrogram-window input[type=number]{width:72px}
+.spectrogram-window .scene{height:calc(100% - 190px);min-height:240px;margin-top:12px}.spectrogram-window canvas{touch-action:none;cursor:grab}.spectrogram-window canvas:active{cursor:grabbing}
+.spectrogram-window p{font-size:12px;color:#a6bbd6;line-height:1.6;margin:8px 0}.spectrogram-window .color-key,.spectrogram-window .plot-tools .status-text{color:#b8cbe3}
+/* Traffic generator */
+.tg{display:flex;flex-direction:column;gap:14px}
+.tg-banner{position:sticky;top:var(--header-h);z-index:10;display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:10px 14px;border-radius:var(--radius);border:1px solid var(--border);background:var(--surface);font-weight:600;box-shadow:0 2px 6px #1a223010}
+.tg-banner .dot{width:10px;height:10px;border-radius:50%;background:#9aa5b5;flex:none}
+.tg-banner #tg_banner_text{margin-right:auto}
+.tg-banner progress{width:200px;height:8px;accent-color:var(--accent)}
+.tg-banner.hw{background:var(--danger-soft);border-color:#eba59e;color:#7d1b14}.tg-banner.hw .dot{background:var(--danger);animation:pulse 1s infinite}.tg-banner.hw progress{accent-color:var(--danger)}
+.tg-banner.done{background:var(--ok-soft);border-color:#a8dcbb;color:#145c33}.tg-banner.done .dot{background:var(--ok)}
+.tg-banner.err{background:var(--warn-soft);border-color:#e7c27d;color:#6e3d00}.tg-banner.err .dot{background:var(--warn)}
+@keyframes pulse{50%{opacity:.35}}
+.step{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:50%;background:var(--accent);color:#fff;font-size:12px;font-weight:700;flex:none}
+.tg .card-head h2{display:flex;align-items:center;gap:9px}
+.field-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px 14px;margin-bottom:12px}
+.field-grid .field{margin:0}.field-grid input,.field-grid select{width:100%}.field-grid input[type=checkbox]{width:auto}.field-grid .field>label,.transmit-row .field>label{justify-content:flex-start}
+.tg-table{overflow:auto;border:1px solid var(--border);border-radius:6px;max-height:440px;background:#fff}
+.tg-table table{border-collapse:collapse;font-size:12px;width:100%}
+.tg-table th,.tg-table td{border-bottom:1px solid #eceff3;padding:5px 6px;text-align:left;white-space:nowrap}
+.tg-table thead th{background:var(--surface-2);position:sticky;top:0;z-index:1;font-weight:600;color:#3b4555}
+.tg-table thead tr.groups th{top:0;font-size:10.5px;text-transform:uppercase;letter-spacing:.05em;color:var(--faint);border-bottom:0;padding-bottom:0}
+.tg-table thead tr.groups+tr th{top:22px}
+.tg-table th.sep,.tg-table td.sep{border-left:1px solid #e1e5ea}
+.tg-table tbody tr:hover{background:#f7faff}
+.tg-table td.n{text-align:right;font-variant-numeric:tabular-nums}
+.tg-table input,.tg-table select{padding:3px 5px;min-height:26px;font-size:12px}.tg-table input[type=number]{width:72px}.tg-table input.mac{width:128px}.tg-table input.name{width:96px}
+.tg-table .remove{border:0;background:transparent;color:var(--faint);font-size:14px;min-height:0;padding:2px 6px}.tg-table .remove:hover:not(:disabled){color:var(--danger)}
+.table-actions{display:flex;align-items:center;gap:10px;margin-top:10px;flex-wrap:wrap}
+.pill{display:inline-flex;align-items:center;gap:5px;padding:3px 10px;border-radius:999px;background:var(--surface-2);border:1px solid var(--border);font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.pill.accent{background:var(--accent-soft);border-color:#bcd4f2;color:#0f4a94}
+.callout{display:flex;gap:10px;padding:10px 12px;border-radius:6px;background:var(--warn-soft);border:1px solid #e7c27d;color:#5f3500;font-size:12.5px;line-height:1.5;margin-bottom:12px}.callout::before{content:"⚠";font-size:15px;line-height:1.2}
+.ack{display:flex;gap:9px;align-items:flex-start;padding:10px 12px;border:1px solid var(--border-strong);border-radius:6px;cursor:pointer;margin-bottom:12px}.ack:has(input:checked){border-color:var(--ok);background:var(--ok-soft)}.ack input{margin-top:2px}
+.transmit-row{display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap}.transmit-row .field{margin:0}.transmit-row input{width:120px}
+.transmit-row .btn-primary{min-height:34px;padding:6px 18px}
+.readiness{margin-top:10px;font-size:12.5px}.readiness.tg-warn{color:var(--warn);font-weight:600}
+.limits{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.tg-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px}
+.tg-card{background:var(--surface);border:1px solid var(--border);border-left:4px solid var(--border-strong);border-radius:var(--radius);padding:10px 12px;font-variant-numeric:tabular-nums}
+.tg-card.gen{border-left-color:#1774ce}.tg-card.tx{border-left-color:#2e9b4f}.tg-card.drop{border-left-color:#c0392b}.tg-card.occ{border-left-color:#d17400}
+.tg-card h3{font-size:11px;margin:0 0 2px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}.tg-card .big{font-size:24px;font-weight:600}.tg-card p{margin:3px 0 0;font-size:11.5px;color:var(--muted);line-height:1.5}
+.tg .chart-box{height:250px}.tg .spectrum-box{height:220px}.tg .waterfall-box{height:260px}
+.export{display:flex;gap:6px;flex-wrap:wrap}
+.tg ul{font-size:12.5px;line-height:1.65;color:#333;padding-left:20px;margin:0}
+.file-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+@media(max-width:1100px){.workspace{grid-template-columns:1fr}.controls{position:static;max-height:none;overflow:visible;display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));align-items:start}}
+@media(max-width:760px){.app-header{height:auto;flex-wrap:wrap;padding:10px 12px;position:static}.tg-banner{top:0}.controls{display:flex;align-items:stretch}main{padding:12px 10px}.grid-2{grid-template-columns:1fr}.constellation-box{height:320px}.plot-tools .status-text{margin-left:0}.header-spacer{display:none}}
 </style>
+<header class="app-header">
+ <div class="brand"><h1>NetlabRadio</h1><span>IEEE 802.11p · Ettus B200</span></div>
+ <nav class="mode-switch" role="tablist" aria-label="Mode"><button id="tab_btn_modem" role="tab" aria-selected="true" aria-controls="tab_modem">SDR Modem</button><button id="tab_btn_traffic" role="tab" aria-selected="false" aria-controls="tab_traffic">Traffic Generator</button></nav>
+ <div class="header-spacer"></div>
+ <div class="radio-controls"><span id="status" class="status" role="status">Connecting…</span><button id="start" title="Open the B200 with the SDR Modem settings">Start radio</button><button id="stop">Stop radio</button></div>
+</header>
 <main>
-<div class="toolbar"><h1>NetlabRadio</h1><span id="status" class="status">Connessione…</span><button id="start">Avvia</button><button id="stop">Ferma</button></div>
 <div id="error" class="error" role="alert"></div>
-<div class="combo-row"><label for="rx_antenna">Porta RX:</label><select id="rx_antenna"><option value="RX2">RX2</option><option value="TX/RX">TX/RX</option></select><label for="tx_antenna">Porta TX:</label><select id="tx_antenna"><option value="TX/RX">TX/RX</option></select><label><input id="save_bad_fcs" type="checkbox">Salva anche FCS errati</label></div>
-<p class="signal-note">B200: TX usa TX/RX. Con due antenne seleziona RX2 per ricevere; con l’antenna di ricezione su TX/RX seleziona TX/RX. I frame con FCS errato vengono marcati nel PCAP e non inoltrati via UDP.</p>
-<div class="slider-row"><label for="tx_gain">'tx_gain'</label><input id="tx_gain" type="number" min="0" max="1" step="0.01" value="1"><input data-range="tx_gain" aria-label="tx_gain slider" type="range" min="0" max="1" step="0.01" value="1"></div>
-<div class="combo-row"><label for="sample_rate">Sample rate:</label><input id="sample_rate" class="radio-number" type="number" min="0.0625" max="61.44" step="any" value="10"><span>MS/s</span><label for="sample_rate_preset">Predefiniti:</label><select id="sample_rate_preset"><option value="">Personalizzato</option><option value="5">5 MS/s</option><option value="10" selected>10 MS/s</option><option value="20">20 MS/s</option></select></div>
-<div class="combo-row"><label for="rf_bandwidth">Filtro RF:</label><input id="rf_bandwidth" class="radio-number" type="number" min="0" max="56" step="any" value="0"><span>MHz · 0 = automatico</span></div>
-<div class="combo-row"><label for="lo_offset">'lo_offset':</label><select id="lo_offset"><option value="0">0</option><option value="6000000">6000000.0</option><option value="11000000">11000000.0</option></select></div>
-<div class="slider-row"><label for="rx_gain">'gain'</label><input id="rx_gain" type="number" min="0" max="1" step="0.01" value="0.75"><input data-range="rx_gain" aria-label="gain slider" type="range" min="0" max="1" step="0.01" value="0.75"></div>
-<div class="combo-row"><label for="freq">Frequenza:</label><input id="freq" type="number" min="70" max="6000" step="any" value="5860"><span>MHz</span><label for="freq_preset">Canali:</label><select id="freq_preset"><option value="">Personalizzata</option></select></div>
-<div class="combo-row"><button id="radio_apply">Applica frequenza e banda</button><span id="pending"></span><span id="radio_summary"></span></div>
-<p class="signal-note">Per 802.11p a 10 MHz usa 10 MS/s. Sample rate = intervallo di frequenze campionato; filtro RF = banda analogica della radio. I valori manuali si applicano con il pulsante, Invio o uscendo dal campo. Fuori da 5/10/20 MS/s il modem usa una temporizzazione non standard: utile per osservare lo spettro, non garantisce decodifica 802.11.</p>
-<fieldset><legend>'encoding'</legend><div class="radios" id="encodings"></div></fieldset>
-<fieldset><legend>'chan_est'</legend><div class="radios" id="equalizers"></div></fieldset>
-<div class="plot-box"><canvas id="constellation" aria-label="Costellazione I/Q: fino a 480 campioni equalizzati, assi da meno 2 a 2"></canvas></div>
-<div class="plot-tools"><label><input id="freeze" type="checkbox">Pausa grafico</label><label><input id="grid" type="checkbox">Griglia</label><label><input id="autoscale" type="checkbox">Autoscale</label><span id="point_count">0 / 480 punti · 100 ms</span></div>
-<section class="signal-panel" aria-label="Ampiezza del segnale ricevuto">
-<h2 id="signal_heading">Segnale ricevuto · spettro centrato</h2>
-<div class="plot-tools"><label for="signal_view">Vista:</label><select id="signal_view"><option value="spectrum" selected>Spettro · frequenza al centro banda</option><option value="time">Ampiezza nel tempo</option></select><label for="amplitude_scale">Scala:</label><select id="amplitude_scale"><option value="linear">Ampiezza lineare</option><option value="dbfs" selected>dBFS</option></select><label><input id="amplitude_fixed_y" type="checkbox" checked>Scala Y fissa</label><label><input id="spectrum_hold" type="checkbox">Max hold</label></div>
-<div class="plot-tools"><label><input id="amplitude_freeze" type="checkbox">Pausa ampiezza</label><label><input id="show_level_history" type="checkbox">Mostra storico temporale</label><span id="signal_status">In attesa di campioni ricevuti</span></div>
-<div class="plot-tools" id="history_controls" hidden><label for="amplitude_time_mode">Storico temporale:</label><select id="amplitude_time_mode"><option value="fixed" selected>Finestra fissa · 0–10 s</option><option value="scroll">Scorrimento · ultimi 10 s</option></select><label><input id="history_auto_y" type="checkbox" checked>Scala Y automatica</label><span id="time_mode_hint">I punti restano fermi; a 10 s riparte una nuova finestra.</span></div>
-<div class="signal-levels"><span id="rms_level">RMS: —</span><span id="peak_level">Picco: —</span><span id="full_scale">Fondo scala I/Q: —</span></div>
-<div class="plot-box"><canvas id="amplitude" aria-label="Spettro ricevuto centrato sulla frequenza radio selezionata"></canvas></div>
-<div class="plot-tools waterfall-controls"><label><input id="show_waterfall" type="checkbox" checked>Spettrogramma waterfall</label><label><input id="waterfall_freeze" type="checkbox">Pausa waterfall</label><label for="waterfall_seconds">Durata:</label><select id="waterfall_seconds"><option value="5">5 s</option><option value="10" selected>10 s</option><option value="30">30 s</option></select><label for="waterfall_min">Min dBFS/bin:</label><input id="waterfall_min" type="number" min="-160" max="19" step="5" value="-100"><label for="waterfall_max">Max:</label><input id="waterfall_max" type="number" min="-159" max="20" step="5" value="-20"><span id="waterfall_status">In attesa di FFT</span></div>
-<div class="plot-tools"><button id="open_spectrogram3d">Apri spettrogramma 3D</button><span>Superficie interattiva · frequenza / tempo / livello</span></div>
-<div id="waterfall_panel"><div class="plot-box waterfall-box"><canvas id="waterfall" aria-label="Spettrogramma waterfall: frequenza RF orizzontale, tempo verticale e livello rappresentato dal colore"></canvas></div><div class="color-key"><span id="waterfall_low_label">−100 dBFS/bin</span><div class="color-gradient" aria-hidden="true"></div><span id="waterfall_high_label">−20 dBFS/bin</span></div><p class="signal-note">Le FFT più recenti sono in alto. Colori chiari indicano livelli più alti; gli intervalli senza FFT sono scuri. Frequenza orizzontale fissa sul centro banda selezionato. La scala colore non indica dBm calibrati.</p></div>
-<p id="history_readout" class="signal-note" hidden></p>
-<div class="plot-box history-box" id="history_box" hidden><canvas id="level_history" aria-label="Andamento RMS e picco, finestra fissa da zero a dieci secondi"></canvas></div>
-<p class="signal-note" id="signal_note">Spettro FFT degli IQ ricevuti, centrato sulla frequenza radio selezionata. L’asse X è la frequenza RF in MHz, non il tempo. Livelli digitali per bin FFT: non sono dBm calibrati.</p>
+
+<!-- ============================== SDR MODEM ============================== -->
+<section id="tab_modem" class="workspace" role="tabpanel" aria-labelledby="tab_btn_modem">
+<aside class="column controls" aria-label="Radio settings">
+ <section class="card">
+  <div class="card-head"><h2>Radio</h2></div>
+  <div class="field"><label for="freq">Center frequency <small>70–6000 MHz</small></label>
+   <div class="input-row"><input id="freq" type="number" min="70" max="6000" step="any" value="5860"><span class="unit">MHz</span><select id="freq_preset" aria-label="Channel preset"><option value="">Custom</option></select></div></div>
+  <div class="field"><label for="sample_rate">Sample rate <small>0.0625–61.44 MS/s</small></label>
+   <div class="input-row"><input id="sample_rate" type="number" min="0.0625" max="61.44" step="any" value="10"><span class="unit">MS/s</span><select id="sample_rate_preset" aria-label="Sample rate preset"><option value="">Custom</option><option value="5">5 MS/s</option><option value="10" selected>10 MS/s · 802.11p</option><option value="20">20 MS/s</option><option value="30.72">30.72 MS/s · spectrum</option><option value="40">40 MS/s · spectrum</option><option value="50">50 MS/s · spectrum</option><option value="56">56 MS/s · spectrum</option><option value="61.44">61.44 MS/s · B200 max</option></select></div></div>
+  <div class="field"><label for="rf_bandwidth">Analog RF filter <small>0 = auto · 0.2–56 MHz</small></label>
+   <div class="input-row"><input id="rf_bandwidth" type="number" min="0" max="56" step="any" value="0"><span class="unit">MHz</span></div></div>
+  <div class="field"><label for="lo_offset">LO offset</label>
+   <div class="input-row"><select id="lo_offset"><option value="0">0 Hz</option><option value="6000000">6 MHz</option><option value="11000000">11 MHz</option></select></div></div>
+  <div class="apply-row"><button id="radio_apply" class="btn-primary">Apply frequency &amp; bandwidth</button><span id="pending"></span></div>
+  <div id="radio_summary" class="applied">Applied: —</div>
+  <p class="hint">Use 10 MS/s for 10 MHz 802.11p. Sample rate sets the captured span; the RF filter sets the analog bandwidth. Rates other than 5/10/20 MS/s use non-standard OFDM timing: fine for spectrum viewing, not for 802.11 decoding. Above ~30 MS/s the B200 needs USB 3 and the host may drop blocks; the analog filter tops out at 56 MHz, so the edges of a 61.44 MS/s span are attenuated. Manual values apply with the button, Enter, or when leaving the field.</p>
+ </section>
+ <section class="card">
+  <div class="card-head"><h2>Gain &amp; antennas</h2></div>
+  <div class="field"><label for="rx_gain">RX gain <small>normalized 0–1</small></label><div class="slider"><input data-range="rx_gain" aria-label="RX gain slider" type="range" min="0" max="1" step="0.01" value="0.75"><input id="rx_gain" type="number" min="0" max="1" step="0.01" value="0.75"></div></div>
+  <div class="field"><label for="tx_gain">TX gain <small>normalized 0–1</small></label><div class="slider"><input data-range="tx_gain" aria-label="TX gain slider" type="range" min="0" max="1" step="0.01" value="0.9"><input id="tx_gain" type="number" min="0" max="1" step="0.01" value="0.9"></div></div>
+  <div class="field"><div class="input-row"><label for="rx_antenna">RX port</label><select id="rx_antenna"><option value="RX2">RX2</option><option value="TX/RX">TX/RX</option></select><label for="tx_antenna">TX port</label><select id="tx_antenna"><option value="TX/RX">TX/RX</option></select></div>
+   <p class="hint">The B200 transmits on TX/RX. With two antennas receive on RX2; with a single antenna on TX/RX select TX/RX.</p></div>
+  <label class="check"><input id="save_bad_fcs" type="checkbox">Also save frames with bad FCS</label>
+  <p class="hint">Bad-FCS frames are marked in the PCAP and never forwarded over UDP.</p>
+ </section>
+ <section class="card">
+  <div class="card-head"><h2>PHY</h2></div>
+  <div class="subhead">UDP TX encoding</div><div class="radios" id="encodings"></div>
+  <p class="hint">Modulation of frames built from UDP datagrams sent to the modem's UDP TX port. Reception detects it from each frame's SIGNAL field; the Traffic Generator uses its own per-group PHY rate.</p>
+  <div class="subhead">Channel estimation (RX)</div><div class="radios" id="equalizers"></div>
+  <p class="hint">Equalizer used by the decoder; changing it restarts synchronization.</p>
+ </section>
+</aside>
+
+<div class="column" aria-label="Live receiver data">
+ <section class="card">
+  <div class="card-head"><h2>Receiver status</h2></div>
+  <div class="stats">
+   <div class="stat good"><div class="k">RX frames</div><div class="v" id="st_rx">0</div></div>
+   <div class="stat"><div class="k">TX frames</div><div class="v" id="st_tx">0</div></div>
+   <div class="stat"><div class="k">FCS errors</div><div class="v" id="st_fcs">0</div></div>
+   <div class="stat"><div class="k">Overflows</div><div class="v" id="st_overflow">0</div></div>
+   <div class="stat"><div class="k">Lost blocks</div><div class="v" id="st_lost">0</div></div>
+   <div class="stat"><div class="k">Decoder load</div><div class="v" id="st_load">0×</div></div>
+  </div>
+  <div id="frame" class="last-frame" style="margin-top:10px">Waiting for received OFDM symbols.</div>
+  <div id="counts" class="stat-detail" style="margin-top:8px">—</div>
+ </section>
+
+ <section class="card">
+  <div class="card-head"><h2>Constellation</h2><span id="point_count" class="sub">0 / 480 points · 100 ms</span></div>
+  <div class="plot-tools"><label><input id="freeze" type="checkbox">Pause</label><label><input id="grid" type="checkbox">Grid</label><label><input id="autoscale" type="checkbox">Autoscale</label></div>
+  <div class="plot-box constellation-box"><canvas id="constellation" aria-label="I/Q constellation: up to 480 equalized samples, axes from minus 2 to 2"></canvas></div>
+ </section>
+
+ <section class="card" aria-label="Received signal amplitude">
+  <div class="card-head"><h2 id="signal_heading">Received spectrum</h2><span id="signal_status" class="sub">Waiting for received samples</span></div>
+  <div class="plot-tools"><label for="signal_view">View</label><select id="signal_view"><option value="spectrum" selected>Spectrum (frequency)</option><option value="time">Amplitude over time</option></select><label for="amplitude_scale">Scale</label><select id="amplitude_scale"><option value="linear">Linear amplitude</option><option value="dbfs" selected>dBFS</option></select><label><input id="amplitude_fixed_y" type="checkbox" checked>Fixed Y axis</label><label><input id="spectrum_hold" type="checkbox">Max hold</label><label><input id="amplitude_freeze" type="checkbox">Pause</label><label><input id="show_level_history" type="checkbox">Level history</label></div>
+  <div class="plot-tools" id="history_controls" hidden><label for="amplitude_time_mode">History</label><select id="amplitude_time_mode"><option value="fixed" selected>Fixed window · 0–10 s</option><option value="scroll">Scrolling · last 10 s</option></select><label><input id="history_auto_y" type="checkbox" checked>Auto Y axis</label><span id="time_mode_hint" class="status-text">Points stay in place; a new window starts at 10 s.</span></div>
+  <div class="signal-levels"><span id="rms_level">RMS: —</span><span id="peak_level">Peak: —</span><span id="full_scale">I/Q full scale: —</span></div>
+  <div class="plot-box amplitude-box"><canvas id="amplitude" aria-label="Received spectrum centered on the selected radio frequency"></canvas></div>
+  <p id="history_readout" class="note" hidden></p>
+  <div class="plot-box history-box" id="history_box" hidden><canvas id="level_history" aria-label="RMS and peak level, fixed window from zero to ten seconds"></canvas></div>
+  <p class="note" id="signal_note">FFT spectrum of the received IQ, centered on the selected radio frequency. Digital levels per FFT bin, not calibrated dBm.</p>
+ </section>
+
+ <section class="card">
+  <div class="card-head"><h2>Waterfall</h2><span id="waterfall_status" class="sub">Waiting for FFT</span><button id="open_spectrogram3d" title="Interactive frequency / time / level surface">Open 3D spectrogram</button></div>
+  <div class="plot-tools"><label><input id="show_waterfall" type="checkbox" checked>Show</label><label><input id="waterfall_freeze" type="checkbox">Pause</label><label for="waterfall_seconds">Span</label><select id="waterfall_seconds"><option value="5">5 s</option><option value="10" selected>10 s</option><option value="30">30 s</option></select><label for="waterfall_min">Min dBFS/bin</label><input id="waterfall_min" type="number" min="-160" max="19" step="5" value="-100"><label for="waterfall_max">Max</label><input id="waterfall_max" type="number" min="-159" max="20" step="5" value="-20"></div>
+  <div id="waterfall_panel"><div class="plot-box waterfall-box"><canvas id="waterfall" aria-label="Waterfall spectrogram: RF frequency horizontal, time vertical, level as color"></canvas></div><div class="color-key"><span id="waterfall_low_label">−100 dBFS/bin</span><div class="color-gradient" aria-hidden="true"></div><span id="waterfall_high_label">−20 dBFS/bin</span></div><p class="note">Newest FFTs on top; brighter = stronger. Gaps without FFTs stay dark. The color scale is not calibrated dBm.</p></div>
+ </section>
+
+ <details class="card">
+  <summary>I/O paths &amp; log</summary>
+  <div id="paths" class="paths"></div>
+  <pre id="logs"></pre>
+ </details>
+</div>
 </section>
-<div class="slider-row" title="Variabile non collegata a un generatore nel flowgraph originale"><label for="pdu_length">'pdu_length'</label><input id="pdu_length" type="number" min="0" max="1500" step="1" value="500"><input data-range="pdu_length" aria-label="pdu_length slider" type="range" min="0" max="1500" step="1" value="500"></div>
-<div class="slider-row" title="Variabile non collegata a un generatore nel flowgraph originale"><label for="interval">'interval'</label><input id="interval" type="number" min="100" max="10000" step="1" value="1000"><input data-range="interval" aria-label="interval slider" type="range" min="100" max="10000" step="1" value="1000"></div>
-<p class="hint">pdu_length e interval mantengono le variabili originali; il traffico TX entra tramite UDP.</p>
-<div class="footer"><div id="counts" class="metric">RX 0 · TX 0 · Overflow 0 · Blocchi persi 0</div><div id="frame" class="metric">In attesa di simboli OFDM ricevuti.</div><div id="paths"></div></div>
-<details><summary>Log</summary><pre id="logs"></pre></details>
+
+<!-- ========================== TRAFFIC GENERATOR ========================== -->
+<section id="tab_traffic" class="tg" role="tabpanel" aria-labelledby="tab_btn_traffic" hidden>
+<div id="tg_banner" class="tg-banner idle" role="status"><span class="dot" aria-hidden="true"></span><span id="tg_banner_text">Generator idle · no transmission</span><progress id="tg_progress" max="1" value="0" aria-label="Session progress"></progress><button id="tg_stop" class="btn-danger" hidden>Stop transmission</button></div>
+
+<details class="card">
+ <summary>How it works <span class="sub">frame format, counters, scheduling</span></summary>
+ <p class="note" style="margin-top:0">Independent virtual ITS stations (unique MAC and Station ID) generate valid IEEE 802.11p frames — QoS Data in OCB mode → LLC/SNAP → GeoNetworking SHB → BTP-B → CAM or payload — which the B200 transmits. Each frame is sent as soon as it is generated; while the radio is busy it waits, and waiting frames leave in access-category order AC_VO, AC_VI, AC_BE, AC_BK.</p>
+ <p class="note"><b>Generated</b> = produced by the stations · <b>Transmitted</b> = bursts accepted by UHD with BURST_ACK · <b>Dropped</b> = queue full, waited past the maximum, refused by a safeguard, or not sent at session end · <b>Measured RF occupancy</b> = energy detection on received IQ. No DCC logic.</p>
+</details>
+
+<section class="card">
+ <div class="card-head"><h2><span class="step">1</span>Virtual stations</h2><span id="tg_group_total" class="pill accent"></span></div>
+ <div class="field-grid">
+  <div class="field"><label for="tg_mac_prefix">MAC prefix</label><input id="tg_mac_prefix" type="text" value="02:11:00" title="3 bytes, unicast, locally administered"></div>
+  <div class="field"><label for="tg_station_id_base">Station ID base</label><input id="tg_station_id_base" type="number" min="0" step="1"></div>
+  <div class="field"><label for="tg_seed">Random seed</label><input id="tg_seed" type="number" min="0" step="1"></div>
+  <div class="field"><label for="tg_queue_limit">Queue limit / station</label><input id="tg_queue_limit" type="number" min="1" max="1024" step="1"></div>
+  <div class="field"><label for="tg_cam_check_ms">T_CheckCamGen <small>ms</small></label><input id="tg_cam_check_ms" type="number" min="10" max="100" step="10"></div>
+ </div>
+ <div class="tg-table"><table>
+  <thead>
+   <tr class="groups"><th colspan="2">Identity</th><th class="sep" colspan="6">Traffic</th><th class="sep" colspan="2">PHY / MAC</th><th class="sep" colspan="3">ITS station</th><th class="sep" colspan="2">Trace replay</th><th></th></tr>
+   <tr><th>Name</th><th>Stations</th><th class="sep">Message</th><th>Model</th><th>Rate (Hz)</th><th>Jitter</th><th>Min size (B)</th><th>Max size (B)</th><th class="sep">PHY rate</th><th>AC</th><th class="sep">Station type</th><th>Speed (m/s)</th><th>BTP port</th><th class="sep">Trace source</th><th>Fixed MAC</th><th></th></tr>
+  </thead>
+  <tbody id="tg_groups"></tbody></table></div>
+ <div class="table-actions"><button id="tg_add_group">+ Add group</button><span class="muted" style="font-size:12px">Fields that do not apply to a group's message/model are greyed out.</span></div>
+ <p class="note">MAC = prefix + station index (locally administered, unicast); Station ID = base + index. Rate/jitter apply to the periodic, jitter and Poisson models; the ETSI CAM model follows EN 302 637-2 (heading change &gt;4°, position &gt;4 m, speed &gt;0.5 m/s; interval 100–1000 ms, T_GenCamDcc fixed at 100 ms, no DCC). Sizes are the BTP payload of generic messages (0–1448 B); CAMs have their UPER-encoded size. BTP port 0 = automatic (2001 for CAM, 65000 for generic payloads).</p>
+</section>
+
+<div class="grid-2">
+ <section class="card">
+  <div class="card-head"><h2><span class="step">2</span>Workload profile</h2></div>
+  <div class="field-grid">
+   <div class="field"><label for="tg_wl_kind">Shape</label><select id="tg_wl_kind"><option value="static">Static</option><option value="step">Steps</option><option value="ramp">Ramp</option></select></div>
+   <div class="field"><label for="tg_wl_target">Applies to</label><select id="tg_wl_target"><option value="rate">Rate (multiplier)</option><option value="stations">Active stations (fraction)</option></select></div>
+  </div>
+  <div class="field" id="tg_wl_step_row"><label for="tg_wl_steps">Steps <small>time_s:level, comma separated</small></label><input id="tg_wl_steps" type="text" style="width:100%" value="0:0.25, 10:0.5, 20:1"></div>
+  <div class="field-grid" id="tg_wl_ramp_row">
+   <div class="field"><label for="tg_wl_start">Start level</label><input id="tg_wl_start" type="number" step="any"></div>
+   <div class="field"><label for="tg_wl_end">End level</label><input id="tg_wl_end" type="number" step="any"></div>
+   <div class="field"><label for="tg_wl_ramp">Ramp time <small>s</small></label><input id="tg_wl_ramp" type="number" min="0.1" step="any"></div>
+  </div>
+  <p class="note">With <b>Rate</b> the level multiplies the rate of periodic/jitter/Poisson groups (not ETSI CAM, which follows vehicle dynamics). With <b>Active stations</b> a level of 0–1 is the fraction of stations generating traffic. Times start when the generator starts.</p>
+ </section>
+ <section class="card">
+  <div class="card-head"><h2><span class="step">3</span>PCAP replay <span class="sub" style="font-weight:400">optional</span></h2></div>
+  <div class="file-row"><label class="file-pick">Choose file…<input id="tg_trace_file" type="file" accept=".pcap,.pcapng,.cap" style="position:absolute;width:1px;height:1px;opacity:0"></label><span id="tg_trace_name" class="file-name">No file selected</span><button id="tg_trace_upload">Upload trace</button><button id="tg_trace_groups" disabled>Create stations from trace</button></div>
+  <div class="field-grid">
+   <div class="field"><label for="tg_trace_speed">Replay speed <small>×</small></label><input id="tg_trace_speed" type="number" min="0.01" max="100" step="any"></div>
+   <div class="field"><span class="label">Looping</span><label class="check"><input id="tg_trace_loop" type="checkbox">Repeat the trace</label></div>
+  </div>
+  <p id="tg_trace_summary" class="note">No trace loaded. Formats: PCAP or pcapng with link type Radiotap (127), 802.11 (105) or Ethernet carrying GeoNetworking (EtherType 0x8947). Only unencrypted DATA frames are replayed; MAC header and FCS are rebuilt.</p>
+ </section>
+</div>
+
+<section class="card">
+ <div class="card-head"><h2><span class="step">4</span>Transmit</h2><span id="tg_status" class="sub metric">Idle</span></div>
+ <div class="callout"><div>Connect the B200 to the device under test only through cables and attenuators (or inside a shielded enclosure) — never transmit over the air. Requirements: radio started in SDR Modem mode in tx/trx at 10 MS/s, TX gain within the limit, confirmation and a bounded duration.</div></div>
+ <label class="ack"><input id="tg_ack" type="checkbox"><span>I confirm the RF setup is isolated (wired or shielded) with adequate attenuation, and nothing is emitted over the air.</span></label>
+ <div class="transmit-row">
+  <div class="field"><label for="tg_duration">Duration <small>s</small></label><input id="tg_duration" type="number" min="0.1" step="any" value="10"></div>
+  <div class="field"><label for="tg_max_wait">Max queue wait <small>ms</small></label><input id="tg_max_wait" type="number" min="1" max="10000" step="1"></div>
+  <div class="field"><label for="tg_mode">Transmission</label><select id="tg_mode"><option value="deterministic" selected>Repeatable IQ (RAM)</option><option value="live">Live generator</option></select></div>
+  <div class="field"><label for="tg_spacing_mode">Frame spacing</label><select id="tg_spacing_mode"><option value="default">Default (110 µs minimum)</option><option value="custom">Custom minimum gap</option></select></div>
+  <div class="field"><label for="tg_frame_gap">Minimum gap <small>µs</small></label><input id="tg_frame_gap" type="number" min="0" max="1000000" step="0.1" value="110" disabled></div>
+  <div class="field"><label for="tg_ram_mib">Scenario RAM budget <small>MiB</small></label><input id="tg_ram_mib" type="number" min="64" max="8192" step="64" value="512"></div>
+  <button id="tg_prepare">Prepare scenario in RAM</button>
+  <button id="tg_cancel_prepare" hidden>Cancel preparation</button>
+  <button id="tg_start" class="btn-primary" disabled>Transmit scenario</button>
+ </div>
+ <p class="note">Frame spacing is the minimum silence from the end of one frame to the next preamble. Default keeps the existing padding. Custom replaces it (0–1,000,000 µs). Generation timing can add idle time; live mode also adds software delays. This is not AIFS/backoff.</p>
+ <div class="transmit-row" style="margin-top:10px">
+  <button id="tg_save_scenario" disabled>Save scenario…</button>
+  <button id="tg_load_scenario">Load scenario…</button>
+  <input id="tg_scenario_file" type="file" accept=".n80211s" hidden>
+ </div>
+ <p id="tg_scenario" class="note">Prepare and repeat in RAM. Saving a .n80211s file is optional; load it later to restore the same IQ.</p>
+ <p id="tg_refusal" class="readiness"></p>
+ <div id="tg_limits" class="limits"></div>
+ <div id="tg_error" class="error" role="alert" style="margin:10px 0 0"></div>
+</section>
+
+<section class="card">
+ <div class="card-head"><h2>Session results</h2><span id="tg_metrics" class="sub"></span></div>
+ <div class="tg-cards">
+  <div class="tg-card gen"><h3>Generated</h3><div class="big" id="tg_c_gen">0</div><p id="tg_c_gen_d">Frames produced by the virtual stations.</p></div>
+  <div class="tg-card tx"><h3>Transmitted (UHD + BURST_ACK)</h3><div class="big" id="tg_c_tx">0</div><p id="tg_c_tx_d">Bursts confirmed by the radio.</p></div>
+  <div class="tg-card drop"><h3>Dropped</h3><div class="big" id="tg_c_drop">0</div><p id="tg_c_drop_d">Queue full, waited too long, refused, not sent.</p></div>
+  <div class="tg-card occ"><h3>Channel occupancy</h3><div class="big" id="tg_c_occ">—</div><p id="tg_c_occ_d">Airtime of transmitted bursts.</p></div>
+ </div>
+ <div class="grid-2" style="margin-top:14px">
+  <div><div class="subhead">Frame rates</div><div class="plot-box chart-box"><canvas id="tg_rate_chart" aria-label="Generation, transmission and drop rate over time"></canvas></div></div>
+  <div><div class="subhead">Occupancy</div><div class="plot-box chart-box"><canvas id="tg_occ_chart" aria-label="Transmitted airtime and measured RF occupancy over time"></canvas></div></div>
+ </div>
+</section>
+
+<section class="card">
+ <div class="card-head"><h2>Spectrum &amp; waterfall <span class="sub" style="font-weight:400">B200 received IQ</span></h2><span id="tg_spec_status" class="sub"></span></div>
+ <div class="plot-tools"><label for="tg_wf_seconds">Span</label><select id="tg_wf_seconds"><option value="5">5 s</option><option value="10" selected>10 s</option><option value="30">30 s</option></select><label for="tg_wf_min">Min dBFS/bin</label><input id="tg_wf_min" type="number" value="-110" step="5"><label for="tg_wf_max">Max</label><input id="tg_wf_max" type="number" value="-30" step="5"></div>
+ <div class="plot-box spectrum-box"><canvas id="tg_spectrum" aria-label="Spectrum of the received IQ"></canvas></div>
+ <div class="plot-box waterfall-box" style="margin-top:10px"><canvas id="tg_waterfall" aria-label="Waterfall of the received IQ"></canvas></div>
+ <div class="color-key"><span id="tg_wf_low">−110 dBFS/bin</span><div class="color-gradient" aria-hidden="true"></div><span id="tg_wf_high">−30 dBFS/bin</span></div>
+ <p class="note">Same FFT as SDR Modem mode: shows any signal on the RX input (digital levels, not calibrated dBm). Seeing the generated traffic requires an attenuated RF path from TX to RX. In TX-only mode there are no received samples.</p>
+</section>
+
+<section class="card">
+ <div class="card-head"><h2>Per-station statistics</h2></div>
+ <div class="tg-table"><table><thead><tr><th>#</th><th>Group</th><th>MAC</th><th>Station ID</th><th>Message / model</th><th>AC</th><th>PHY</th><th>Generated</th><th>Transmitted</th><th>Dropped</th><th>Queued</th><th>Gen. rate (Hz)</th><th>TX rate (Hz)</th><th>Mean PSDU (B)</th><th>TX delay mean / p95 (ms)</th><th>Airtime (s)</th></tr></thead><tbody id="tg_stations"></tbody></table></div>
+</section>
+
+<section class="card">
+ <div class="card-head"><h2>Export</h2></div>
+ <div class="export"><button data-export="transmitted.pcap">Transmitted PCAP</button><button data-export="generated.pcap">Generated PCAP</button><button data-export="stations.csv">Stations CSV</button><button data-export="frames.csv">Frames CSV</button><button data-export="timeseries.csv">Time series CSV</button><button data-export="summary.json">Summary JSON</button></div>
+ <p class="note">Radiotap PCAPs (FCS included, 10 MHz half rate) open in Wireshark. “Transmitted” uses host send time in live mode, or content-relative planned time after final burst confirmation in repeatable mode (actual hardware start is in Summary JSON); “Generated” uses the generation time, including dropped frames. Export the PCAP after stopping the generator.</p>
+</section>
+
+<details class="card">
+ <summary>Limitations</summary>
+ <ul>
+  <li>One SDR with one TX chain: virtual stations are not independent radios. They share oscillator, power and antenna port; a receiver sees one transmitter with many MAC addresses.</li>
+  <li>Bursts leave one at a time: there are no simultaneous transmissions or real collisions between virtual stations.</li>
+  <li>No 802.11 channel access (CCA, AIFS, backoff): the radio does not listen before transmitting and does not react to other devices. AC priority only orders waiting frames.</li>
+  <li>No propagation, real position or hidden terminals: geometry exists only inside the CAM content.</li>
+  <li>Live mode uses host timing. Repeatable IQ mode uses one continuous timed UHD burst; underflow or timing errors invalidate the run. Absolute RF phase is not repeatable.</li>
+  <li>Measured occupancy = uncalibrated energy detection on received IQ: it includes any signal and depends on gain and threshold.</li>
+ </ul>
+</details>
+</section>
 </main>
+
 <dialog id="spectrogram3d_window" class="spectrogram-window" aria-labelledby="spectrogram3d_title">
-<div class="toolbar"><h2 id="spectrogram3d_title">Spettrogramma 3D</h2><button id="reset_spectrogram3d">Ripristina vista</button><button id="close_spectrogram3d" aria-label="Chiudi spettrogramma 3D">Chiudi</button></div>
-<div class="plot-tools"><label><input id="spectrogram3d_freeze" type="checkbox">Pausa 3D</label><label>Durata: <select id="spectrogram3d_seconds"><option value="5">5 s</option><option value="10" selected>10 s</option><option value="30">30 s</option></select></label><label>Min dBFS/bin: <input id="spectrogram3d_min" type="number" min="-160" max="19" value="-100" step="5"></label><label>Max: <input id="spectrogram3d_max" type="number" min="-159" max="20" value="-20" step="5"></label><span id="spectrogram3d_status" role="status">In attesa di FFT</span></div>
-<div class="scene"><canvas id="spectrogram3d" aria-label="Superficie 3D dello spettrogramma: frequenza RF, tempo e livello digitale"></canvas></div>
+<div class="toolbar"><h2 id="spectrogram3d_title">3D spectrogram</h2><button id="reset_spectrogram3d">Reset view</button><button id="close_spectrogram3d" aria-label="Close 3D spectrogram">Close</button></div>
+<div class="plot-tools"><label><input id="spectrogram3d_freeze" type="checkbox">Pause 3D</label><label>Span <select id="spectrogram3d_seconds"><option value="5">5 s</option><option value="10" selected>10 s</option><option value="30">30 s</option></select></label><label>Min dBFS/bin <input id="spectrogram3d_min" type="number" min="-160" max="19" value="-100" step="5"></label><label>Max <input id="spectrogram3d_max" type="number" min="-159" max="20" value="-20" step="5"></label><span id="spectrogram3d_status" class="status-text" role="status">Waiting for FFT</span></div>
+<div class="scene"><canvas id="spectrogram3d" aria-label="3D spectrogram surface: RF frequency, time and digital level"></canvas></div>
 <div class="color-key"><span id="spectrogram3d_low">−100 dBFS/bin</span><div class="color-gradient" aria-hidden="true"></div><span id="spectrogram3d_high">−20 dBFS/bin</span></div>
-<p>Trascina per ruotare · rotella o pulsanti per lo zoom <button id="spectrogram3d_zoom_out" aria-label="Riduci zoom">−</button> <button id="spectrogram3d_zoom_in" aria-label="Aumenta zoom">+</button> · Esc per chiudere.<br>Altezza e colore = livello digitale; tempo relativo all’ultima FFT. Le interruzioni restano vuote. La pausa ampiezza ferma anche questa vista. Livelli non calibrati in dBm.</p>
+<p>Drag to rotate · wheel or buttons to zoom <button id="spectrogram3d_zoom_out" aria-label="Zoom out">−</button> <button id="spectrogram3d_zoom_in" aria-label="Zoom in">+</button> · Esc to close.<br>Height and color = digital level; time relative to the latest FFT. Gaps stay empty. Pausing the received-signal view also pauses this view. Levels are not calibrated dBm.</p>
 </dialog>
 <script>
 'use strict';
 const metadata=__GUI_METADATA__;
 const $=id=>document.getElementById(id);
+const LOCALE='en-US';
 let initialized=false,busy=false,editTimer=null,version=-1,points=[],lastState=null,uiError='';
 let signalData=null,signalVersion=-1;
 let waterfallRows=[],waterfallEpoch=null,waterfallCursor=0,waterfallCenter=null,waterfallRate=null,waterfallBusy=false;
 const waterfallRaster=document.createElement('canvas');
 let waterfallDisplay={rows:[],center:null,rate:null};
-const names=['tx_gain','sample_rate','rf_bandwidth','lo_offset','rx_gain','freq','encoding','chan_est','pdu_length','interval','rx_antenna','tx_antenna','save_bad_fcs'];
+const names=['tx_gain','sample_rate','rf_bandwidth','lo_offset','rx_gain','freq','encoding','chan_est','rx_antenna','tx_antenna','save_bad_fcs'];
 const antennaFields=new Set(['rx_antenna','tx_antenna']);
 const mhzFields=new Set(['sample_rate','rf_bandwidth','freq']);
-for(const [freq,label] of metadata.channels){const opt=document.createElement('option');opt.value=freq;opt.textContent=label;$('freq_preset').append(opt);}
-function syncPresets(){const freq=Number($('freq').value)*1e6,rate=Number($('sample_rate').value);$('freq_preset').value=metadata.channels.some(([f])=>f===freq)?String(freq):'';$('sample_rate_preset').value=[5,10,20].includes(rate)?String(rate):'';}
+const modemVisible=()=>!$('tab_modem').hidden;
+for(const [freq,label] of metadata.channels){const opt=document.createElement('option');opt.value=freq;opt.textContent=`Ch ${label.trim()}`;$('freq_preset').append(opt);}
+function syncPresets(){const freq=Number($('freq').value)*1e6,rate=Number($('sample_rate').value);$('freq_preset').value=metadata.channels.some(([f])=>f===freq)?String(freq):'';$('sample_rate_preset').value=[5,10,20,30.72,40,50,56,61.44].includes(rate)?String(rate):'';}
 $('freq_preset').addEventListener('change',()=>{if($('freq_preset').value){$('freq').value=Number($('freq_preset').value)/1e6;scheduleEdit();}});
 $('sample_rate_preset').addEventListener('change',()=>{if($('sample_rate_preset').value){$('sample_rate').value=$('sample_rate_preset').value;scheduleEdit();}});
 for(const [target,name,labels] of [['encodings','encoding',metadata.encodings],['equalizers','chan_est',metadata.equalizers]]){
@@ -90,11 +391,11 @@ for(const name of names.filter(n=>!['encoding','chan_est'].includes(n))){
  if(mhzFields.has(name))widget.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();commitEdit();}});
  if(range)range.addEventListener('input',()=>{widget.value=range.value;scheduleEdit();});
 }
-function readConfig(){const out={};for(const n of names){if(n==='save_bad_fcs'){out[n]=$(n).checked;continue;}if(antennaFields.has(n)){out[n]=$(n).value;continue;}const el=['encoding','chan_est'].includes(n)?document.querySelector(`input[name="${n}"]:checked`):$(n);if(!el.value.trim()||!Number.isFinite(Number(el.value)))throw Error(`Valore numerico richiesto: ${n}`);out[n]=Number(el.value)*(mhzFields.has(n)?1e6:1);}return out;}
+function readConfig(){const out={};for(const n of names){if(n==='save_bad_fcs'){out[n]=$(n).checked;continue;}if(antennaFields.has(n)){out[n]=$(n).value;continue;}const el=['encoding','chan_est'].includes(n)?document.querySelector(`input[name="${n}"]:checked`):$(n);if(!el.value.trim()||!Number.isFinite(Number(el.value)))throw Error(`Numeric value required: ${n}`);out[n]=Number(el.value)*(mhzFields.has(n)?1e6:1);}return out;}
 function fillConfig(config){for(const n of names){if(n==='save_bad_fcs'){$(n).checked=config[n];continue;}if(antennaFields.has(n)){$(n).value=config[n];continue;}if(['encoding','chan_est'].includes(n)){document.querySelector(`input[name="${n}"][value="${config[n]}"]`).checked=true;}else{$(n).value=config[n]/(mhzFields.has(n)?1e6:1);const range=document.querySelector(`[data-range="${n}"]`);if(range)range.value=config[n];}}syncPresets();}
 async function action(action,settings){const r=await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json','X-Control-Token':metadata.token},body:JSON.stringify({action,settings})});const body=await r.json();if(!r.ok)throw Error(body.error||r.statusText);}
 async function commitEdit(){clearTimeout(editTimer);try{await action('configure',readConfig());uiError='';$('error').textContent='';syncPresets();}catch(e){uiError=e.message;$('error').textContent=uiError;}}
-function scheduleEdit(){clearTimeout(editTimer);$('pending').textContent='Modifica…';editTimer=setTimeout(commitEdit,180);}
+function scheduleEdit(){clearTimeout(editTimer);$('pending').textContent='Editing…';editTimer=setTimeout(commitEdit,180);}
 $('radio_apply').onclick=commitEdit;
 $('start').onclick=async()=>{try{clearTimeout(editTimer);await action('configure',readConfig());uiError='';await action('start');}catch(e){uiError=e.message;$('error').textContent=uiError;}};
 $('stop').onclick=async()=>{try{await action('stop');}catch(e){$('error').textContent=e.message;}};
@@ -113,10 +414,10 @@ function draw(){
   ctx.textAlign='center';ctx.fillText(Number(v.toFixed(2)).toString(),x,top+ph+20);ctx.textAlign='right';ctx.fillText(Number(v.toFixed(2)).toString(),left-9,y+4);
  }
  ctx.textAlign='center';ctx.fillText('In-phase',left+pw/2,h-7);ctx.save();ctx.translate(15,top+ph/2);ctx.rotate(-Math.PI/2);ctx.fillText('Quadrature',0,0);ctx.restore();
- ctx.save();ctx.beginPath();ctx.rect(left,top,pw,ph);ctx.clip();ctx.fillStyle='blue';
+ ctx.save();ctx.beginPath();ctx.rect(left,top,pw,ph);ctx.clip();ctx.fillStyle='#1764c4';
  for(const [re,im] of points){ctx.beginPath();ctx.arc(px(re),py(im),1.5,0,2*Math.PI);ctx.fill();}ctx.restore();
- ctx.fillStyle='blue';ctx.fillRect(left+pw-76,top+11,5,5);ctx.fillStyle='#333';ctx.textAlign='left';ctx.fillText('Data 0',left+pw-65,top+18);
- $('point_count').textContent=`${points.length} / 480 punti · 100 ms`;
+ ctx.fillStyle='#1764c4';ctx.fillRect(left+pw-76,top+11,5,5);ctx.fillStyle='#333';ctx.textAlign='left';ctx.fillText('Data 0',left+pw-65,top+18);
+ $('point_count').textContent=`${points.length} / 480 points · 100 ms`;
 }
 function chartFrame(id,xmin,xmax,ymin,ymax,xlabel,ylabel){
  const canvas=$(id),rect=canvas.getBoundingClientRect(),dpr=window.devicePixelRatio||1;
@@ -124,11 +425,11 @@ function chartFrame(id,xmin,xmax,ymin,ymax,xlabel,ylabel){
  const c=canvas.getContext('2d');c.scale(dpr,dpr);c.fillStyle='#fff';c.fillRect(0,0,w,h);
  const left=64,top=18,pw=w-left-23,ph=h-top-43;
  const px=x=>left+(x-xmin)/(xmax-xmin)*pw,py=y=>top+(ymax-y)/(ymax-ymin)*ph;
- c.font='11px -apple-system, sans-serif';c.lineWidth=1;c.strokeStyle='#bbb';c.strokeRect(left,top,pw,ph);
+ c.font='11px -apple-system, sans-serif';c.lineWidth=1;c.strokeStyle='#c4cbd4';c.strokeRect(left,top,pw,ph);
  for(let i=0;i<=5;i++){
   const x=xmin+(xmax-xmin)*i/5,y=ymin+(ymax-ymin)*i/5;
-  c.strokeStyle='#eee';c.beginPath();c.moveTo(px(x),top);c.lineTo(px(x),top+ph);c.moveTo(left,py(y));c.lineTo(left+pw,py(y));c.stroke();
-  c.fillStyle='#444';c.textAlign='center';c.fillText(Number(x.toFixed(1)).toString(),px(x),top+ph+17);c.textAlign='right';c.fillText(Number(y.toFixed(2)).toString(),left-8,py(y)+4);
+  c.strokeStyle='#edf0f3';c.beginPath();c.moveTo(px(x),top);c.lineTo(px(x),top+ph);c.moveTo(left,py(y));c.lineTo(left+pw,py(y));c.stroke();
+  c.fillStyle='#4b5563';c.textAlign='center';c.fillText(Number(x.toFixed(1)).toString(),px(x),top+ph+17);c.textAlign='right';c.fillText(Number(y.toFixed(2)).toString(),left-8,py(y)+4);
  }
  c.textAlign='center';c.fillText(xlabel,left+pw/2,h-5);c.save();c.translate(14,top+ph/2);c.rotate(-Math.PI/2);c.fillText(ylabel,0,0);c.restore();
  return {c,px,py,left,top,pw,ph};
@@ -140,13 +441,13 @@ function waterfallColor(t){
 }
 function drawWaterfall(){
  const shown=$('show_waterfall').checked;$('waterfall_panel').hidden=!shown;
- if(!shown)return;
+ if(!shown){$('waterfall_status').textContent='Hidden';return;}
  if(!$('waterfall_freeze').checked&&!$('amplitude_freeze').checked)waterfallDisplay={rows:waterfallRows.slice(),center:waterfallCenter,rate:waterfallRate};
  const displayRows=waterfallDisplay.rows;
  const seconds=Number($('waterfall_seconds').value),low=Number($('waterfall_min').value),high=Number($('waterfall_max').value);
- if(!Number.isFinite(low)||!Number.isFinite(high)||low>=high){$('waterfall_status').textContent='La scala richiede Min < Max';return;}
+ if(!Number.isFinite(low)||!Number.isFinite(high)||low>=high){$('waterfall_status').textContent='Scale requires Min < Max';return;}
  const center=waterfallDisplay.center??lastState?.applied?.freq??5860e6,rate=waterfallDisplay.rate??lastState?.applied?.sample_rate??10e6;
- const chart=chartFrame('waterfall',(center-rate/2)/1e6,(center+rate/2)/1e6,-seconds,0,'Frequenza RF (MHz)','Tempo prima dell’ultima FFT (s)');
+ const chart=chartFrame('waterfall',(center-rate/2)/1e6,(center+rate/2)/1e6,-seconds,0,'RF frequency (MHz)','Time before latest FFT (s)');
  const {c,left,top,pw,ph,px}=chart;
  const columns=displayRows.length?displayRows[displayRows.length-1].levels.length:512,rows=Math.max(1,Math.round(ph));
  waterfallRaster.width=columns;waterfallRaster.height=rows;
@@ -165,8 +466,8 @@ function drawWaterfall(){
  rc.putImageData(img,0,0);c.imageSmoothingEnabled=false;c.drawImage(waterfallRaster,left,top,pw,ph);
  c.save();c.strokeStyle='rgba(255,255,255,.55)';c.setLineDash([4,4]);c.beginPath();c.moveTo(px(center/1e6),top);c.lineTo(px(center/1e6),top+ph);c.stroke();c.restore();
  $('waterfall_low_label').textContent=`${low} dBFS/bin`;$('waterfall_high_label').textContent=`${high} dBFS/bin`;
- $('waterfall').setAttribute('aria-label',`Spettrogramma waterfall centrato a ${(center/1e6).toFixed(3)} MHz, ultimi ${seconds} secondi`);
- $('waterfall_status').textContent=$('waterfall_freeze').checked||$('amplitude_freeze').checked?'Waterfall in pausa':displayRows.length?`${displayRows.length} FFT nello storico · nuove in alto`:'In attesa di FFT';
+ $('waterfall').setAttribute('aria-label',`Waterfall spectrogram centered at ${(center/1e6).toFixed(3)} MHz, last ${seconds} seconds`);
+ $('waterfall_status').textContent=$('waterfall_freeze').checked||$('amplitude_freeze').checked?'Paused':displayRows.length?`${displayRows.length} FFTs · newest on top`:'Waiting for FFT';
 }
 async function pollWaterfall(){
  if(waterfallBusy||$('amplitude_freeze').checked||(!($('show_waterfall').checked&&!$('waterfall_freeze').checked)&&!spectrogram3dLive()))return;
@@ -195,9 +496,9 @@ function drawLevelHistory(){
  const fixed=$('amplitude_time_mode').value==='fixed';
  const rows=(fixed?signalData?.fixed_history:signalData?.history)||[];
  const [ymin,ymax]=levelHistoryRange(rows,$('history_auto_y').checked);
- const history=chartFrame('level_history',fixed?0:-10,fixed?10:0,ymin,ymax,fixed?'Tempo nella finestra fissa (s)':'Tempo rispetto ad adesso (s)','Livello (dBFS)');
- $('level_history').setAttribute('aria-label',fixed?'Andamento RMS e picco, finestra fissa da zero a dieci secondi':'Andamento RMS e picco, scorrimento degli ultimi dieci secondi');
- $('time_mode_hint').textContent=fixed?'Asse X fisso; si aggiungono nuovi punti e a 10 s riparte la traccia.':'La traccia scorre anche quando non arrivano nuovi campioni.';
+ const history=chartFrame('level_history',fixed?0:-10,fixed?10:0,ymin,ymax,fixed?'Time in fixed window (s)':'Time relative to now (s)','Level (dBFS)');
+ $('level_history').setAttribute('aria-label',fixed?'RMS and peak level, fixed window from zero to ten seconds':'RMS and peak level, scrolling last ten seconds');
+ $('time_mode_hint').textContent=fixed?'Fixed X axis; new points are added and the trace restarts at 10 s.':'The trace scrolls even when no new samples arrive.';
  const hc=history.c;hc.save();hc.beginPath();hc.rect(history.left,history.top,history.pw,history.ph);hc.clip();
  for(const [column,color] of [[1,'#1774ce'],[2,'#d17400']]){
   hc.strokeStyle=color;hc.fillStyle=color;hc.lineWidth=1.5;hc.beginPath();
@@ -211,9 +512,9 @@ function drawLevelHistory(){
  if(latest){
   hc.strokeStyle='#7d8794';hc.setLineDash([3,4]);hc.beginPath();hc.moveTo(history.px(latest[0]),history.top);hc.lineTo(history.px(latest[0]),history.top+history.ph);hc.stroke();hc.setLineDash([]);
  }
- hc.restore();hc.textAlign='right';hc.fillStyle='#1774ce';hc.fillText('RMS',history.left+history.pw-55,history.top+14);hc.fillStyle='#d17400';hc.fillText('Picco',history.left+history.pw-8,history.top+14);
+ hc.restore();hc.textAlign='right';hc.fillStyle='#1774ce';hc.fillText('RMS',history.left+history.pw-55,history.top+14);hc.fillStyle='#d17400';hc.fillText('Peak',history.left+history.pw-8,history.top+14);
  const age=signalData?.latest?.age_s;
- $('history_readout').textContent=latest?`${rows.length} misure · RMS ${latest[1].toFixed(2)} dBFS · picco ${latest[2].toFixed(2)} dBFS · ${$('amplitude_freeze').checked?'in pausa':age>.5?`ultima misura ${age.toFixed(1)} s fa`:'aggiornamento in corso'}`:'Nessuna misura nella finestra temporale';
+ $('history_readout').textContent=latest?`${rows.length} measurements · RMS ${latest[1].toFixed(2)} dBFS · peak ${latest[2].toFixed(2)} dBFS · ${$('amplitude_freeze').checked?'paused':age>.5?`last measurement ${age.toFixed(1)} s ago`:'updating'}`:'No measurements in the time window';
 }
 function drawSignal(){
  const last=signalData?.latest,db=$('amplitude_scale').value==='dbfs';
@@ -226,10 +527,10 @@ function drawSignal(){
  const showHistory=$('show_level_history').checked;
  $('history_controls').hidden=!showHistory;$('history_box').hidden=!showHistory;
  $('spectrum_hold').disabled=!spectral;
- $('signal_heading').textContent=spectral?`Spettro ricevuto · centro ${(center/1e6).toFixed(3)} MHz`:'Segnale ricevuto · ampiezza nel tempo';
- $('amplitude').setAttribute('aria-label',spectral?`Spettro ricevuto centrato a ${(center/1e6).toFixed(3)} MHz`:'Ampiezza IQ ricevuta nel tempo, prima della decodifica');
- $('signal_note').textContent=spectral?`Asse X: frequenza RF fissa da ${((center-rate/2)/1e6).toFixed(3)} a ${((center+rate/2)/1e6).toFixed(3)} MHz. FFT Hann ${spectrum?.nfft??2048} punti; passo bin ≈ ${(spectrum?.bin_hz??rate/2048).toFixed(0)} Hz. Livelli per bin FFT, non dBm calibrati. RMS e picco sopra il grafico si riferiscono agli IQ nel tempo.`:'IQ prima della decodifica: inviluppo minimo/massimo del blocco con picco maggiore nell’intervallo. RMS e picco aggregano tutti i blocchi letti. 0 dBFS = ampiezza complessa 1; non sono dBm calibrati.';
- const scope=spectral?chartFrame('amplitude',(center-rate/2)/1e6,(center+rate/2)/1e6,db?-120:0,upper,'Frequenza RF (MHz)',db?'Livello (dBFS/bin)':'Ampiezza FFT'):chartFrame('amplitude',0,last?.duration_us||1,db?-120:0,upper,'Tempo nel blocco (µs)',db?'Ampiezza (dBFS)':'Ampiezza |IQ|');
+ $('signal_heading').textContent=spectral?`Received spectrum · ${(center/1e6).toFixed(3)} MHz`:'Received signal · amplitude over time';
+ $('amplitude').setAttribute('aria-label',spectral?`Received spectrum centered at ${(center/1e6).toFixed(3)} MHz`:'Received IQ amplitude over time, before decoding');
+ $('signal_note').textContent=spectral?`X axis: fixed RF frequency from ${((center-rate/2)/1e6).toFixed(3)} to ${((center+rate/2)/1e6).toFixed(3)} MHz. Hann FFT, ${spectrum?.nfft??2048} points; bin spacing ≈ ${(spectrum?.bin_hz??rate/2048).toFixed(0)} Hz. Levels per FFT bin, not calibrated dBm. RMS and peak above the plot refer to the time-domain IQ.`:'IQ before decoding: min/max envelope of the block with the highest peak in the interval. RMS and peak aggregate all blocks read. 0 dBFS = complex amplitude 1; not calibrated dBm.';
+ const scope=spectral?chartFrame('amplitude',(center-rate/2)/1e6,(center+rate/2)/1e6,db?-120:0,upper,'RF frequency (MHz)',db?'Level (dBFS/bin)':'FFT amplitude'):chartFrame('amplitude',0,last?.duration_us||1,db?-120:0,upper,'Time in block (µs)',db?'Amplitude (dBFS)':'Amplitude |IQ|');
  const {c,px,py,left,top,pw,ph}=scope;
  if(spectral){
   if(spectrum){
@@ -251,29 +552,36 @@ function drawSignal(){
  drawLevelHistory();
  if(last){
   $('rms_level').textContent=`RMS: ${last.rms.toFixed(5)} · ${last.rms_dbfs.toFixed(1)} dBFS`;
-  $('peak_level').textContent=`Picco: ${last.peak.toFixed(5)} · ${last.peak_dbfs.toFixed(1)} dBFS`;
-  $('full_scale').textContent=last.near_full_scale?'I/Q vicino al fondo scala':'I/Q sotto il fondo scala';
+  $('peak_level').textContent=`Peak: ${last.peak.toFixed(5)} · ${last.peak_dbfs.toFixed(1)} dBFS`;
+  $('full_scale').textContent=last.near_full_scale?'I/Q near full scale':'I/Q below full scale';
   $('full_scale').className=last.near_full_scale?'warning':'';
  }else{
-  $('rms_level').textContent='RMS: —';$('peak_level').textContent='Picco: —';$('full_scale').textContent='Fondo scala I/Q: —';$('full_scale').className='';
+  $('rms_level').textContent='RMS: —';$('peak_level').textContent='Peak: —';$('full_scale').textContent='I/Q full scale: —';$('full_scale').className='';
  }
  drawWaterfall();
 }
+const fmtInt=v=>(v||0).toLocaleString(LOCALE);
 async function poll(){
  if(busy)return;busy=true;
  try{
   const r=await fetch('/api/state',{cache:'no-store'});if(!r.ok)throw Error(`HTTP ${r.status}`);const s=await r.json();lastState=s;
   if(!initialized){fillConfig(s.config);initialized=true;}
-  $('status').textContent=s.status;$('status').className='status'+(s.demo?' demo':s.ready?' active':'');
+  // Shared header: radio status is relevant to both modes.
+  $('status').textContent=s.status;$('status').title=s.status;$('status').className='status'+(s.error?' error':s.demo?' demo':s.ready?' active':'');
   $('start').disabled=s.running;$('stop').disabled=!s.running;
   $('error').textContent=s.error||uiError;
+  if(!modemVisible())return;
   const bw=s.hardware?.rf_bandwidth_hz||{},parts=Object.entries(bw).map(([direction,hz])=>`${direction.toUpperCase()} ${(hz/1e6).toFixed(3)} MHz`);
-  $('radio_summary').textContent=`Applicati: ${(s.applied.freq/1e6).toFixed(6)} MHz · ${(s.applied.sample_rate/1e6).toFixed(6)} MS/s · filtro RF ${parts.length?parts.join(' / '):s.applied.rf_bandwidth?`${(s.applied.rf_bandwidth/1e6).toFixed(3)} MHz richiesti`:'automatico'}`;
-  $('pending').textContent=names.some(n=>s.config[n]!==s.applied[n])?'Applicazione…':'';
-  const c=s.counters;$('counts').textContent=`RX ${c.rx} · TX ${c.tx} · Overflow ${c.overflow} · Blocchi persi ${c.dropped} · STF ${c.detected||0} · LTF falliti ${c.ltf||0} · SIGNAL errati ${c.signal||0} · SERVICE ${c.service||0} · FCS errati ${c.fcs||0} · Piloti ${c.pilots||0} · Coda IQ ${s.queue_depth} · Decoder ${c.decode_ms||0} ms/blocco · Carico ${c.decode_load||0}×`;
-  if(s.frame.bytes!==undefined)$('frame').textContent=`Ultimo frame valido: ${s.frame.bytes} B · ${metadata.encodings[s.frame.encoding]} · CFO ${s.frame.cfo_hz} Hz · SNR ≈ ${s.frame.snr_db} dB`;
-  $('paths').textContent=s.demo?'SIMULAZIONE ESPLICITA: loopback software, nessun accesso radio, nessuna scrittura PCAP.':`UDP TX ${s.udp_tx} → radio · radio → UDP ${s.udp_rx} · PCAP: ${s.pcap}`;
-  if(!s.demo){const p=s.pcap_status;$('paths').textContent+=p?` · File effettivo: ${p.path} · ${p.frames} frame (${p.bad_fcs} FCS errati) · ${p.bytes} B · ${p.active?'aperto':'chiuso'}`:'';$('paths').textContent+=` · RX ${s.applied.rx_antenna} / TX ${s.applied.tx_antenna} · ${s.hardware.accelerated?'Numba attivo':'Decoder NumPy'}`;}
+  $('radio_summary').textContent=`Applied: ${(s.applied.freq/1e6).toFixed(6)} MHz · ${(s.applied.sample_rate/1e6).toFixed(6)} MS/s · RF filter ${parts.length?parts.join(' / '):s.applied.rf_bandwidth?`${(s.applied.rf_bandwidth/1e6).toFixed(3)} MHz requested`:'auto'}`;
+  $('pending').textContent=names.some(n=>s.config[n]!==s.applied[n])?'Applying…':'';
+  const c=s.counters;
+  $('st_rx').textContent=fmtInt(c.rx);$('st_tx').textContent=fmtInt(c.tx)+(c.traffic_tx?` + ${fmtInt(c.traffic_tx)}`:'');$('st_tx').title=c.traffic_tx?'UDP TX + Traffic Generator bursts':'';
+  $('st_fcs').textContent=fmtInt(c.fcs);$('st_overflow').textContent=fmtInt(c.overflow);$('st_lost').textContent=fmtInt(c.dropped);$('st_load').textContent=`${c.decode_load||0}×`;
+  for(const [id,v] of [['st_fcs',c.fcs],['st_overflow',c.overflow],['st_lost',c.dropped]])$(id).parentElement.classList.toggle('bad',!!v);
+  $('counts').textContent=`STF detected ${c.detected||0} · LTF failed ${c.ltf||0} · bad SIGNAL ${c.signal||0} · SERVICE ${c.service||0} · pilots ${c.pilots||0} · IQ queue ${s.queue_depth} · decoder ${c.decode_ms||0} ms/block`;
+  if(s.frame.bytes!==undefined)$('frame').textContent=`Last valid frame: ${s.frame.bytes} B · ${metadata.encodings[s.frame.encoding]} · CFO ${s.frame.cfo_hz} Hz · SNR ≈ ${s.frame.snr_db} dB`;
+  $('paths').textContent=s.demo?'EXPLICIT SIMULATION: software loopback, no radio access, no PCAP writes.':`UDP TX ${s.udp_tx} → radio · radio → UDP ${s.udp_rx} · PCAP: ${s.pcap}`;
+  if(!s.demo){const p=s.pcap_status;$('paths').textContent+=p?` · Actual file: ${p.path} · ${p.frames} frames (${p.bad_fcs} bad FCS) · ${p.bytes} B · ${p.active?'open':'closed'}`:'';$('paths').textContent+=` · RX ${s.applied.rx_antenna} / TX ${s.applied.tx_antenna} · ${s.hardware.accelerated?'Numba enabled':'NumPy decoder'}`;}
   $('logs').textContent=s.logs.join('\n');
   if(!$('freeze').checked&&version!==s.version){version=s.version;points=s.points;draw();}
   if(!$('amplitude_freeze').checked){
@@ -282,9 +590,9 @@ async function poll(){
    else if($('show_level_history').checked)drawLevelHistory();
    await pollWaterfall();
    const last=s.signal.latest;
-   $('signal_status').textContent=!last?'In attesa di campioni ricevuti':last.age_s>.5?`Ultima misura ${last.age_s.toFixed(1)} s fa · non live`:`${s.demo?'IQ simulato':'IQ ricevuto'} · ${last.samples.toLocaleString('it-IT')} campioni · 100 ms`;
-  }else{$('signal_status').textContent='Visualizzazione ampiezza in pausa';}
- }catch(e){$('status').textContent='Server non raggiungibile';$('error').textContent=e.message;}
+   $('signal_status').textContent=!last?'Waiting for received samples':last.age_s>.5?`Last measurement ${last.age_s.toFixed(1)} s ago · not live`:`${s.demo?'Simulated IQ':'Received IQ'} · ${last.samples.toLocaleString(LOCALE)} samples · 100 ms`;
+  }else{$('signal_status').textContent='Paused';}
+ }catch(e){$('status').textContent='Server unreachable';$('status').className='status error';$('error').textContent=e.message;}
  finally{busy=false;}
 }
 // The 3D view shares the incremental FFT feed; no extra radio work or network assets.
@@ -308,7 +616,7 @@ function drawSpectrogram3d(){
  if(!dialog3d.open)return;
  scene3d.lastDraw=performance.now();
  const low=Number($('spectrogram3d_min').value),high=Number($('spectrogram3d_max').value),seconds=Number($('spectrogram3d_seconds').value);
- if(!$('spectrogram3d_min').value.trim()||!$('spectrogram3d_max').value.trim()||!Number.isFinite(low)||!Number.isFinite(high)||low>=high){$('spectrogram3d_status').textContent='La scala richiede Min < Max';return;}
+ if(!$('spectrogram3d_min').value.trim()||!$('spectrogram3d_max').value.trim()||!Number.isFinite(low)||!Number.isFinite(high)||low>=high){$('spectrogram3d_status').textContent='Scale requires Min < Max';return;}
  const rect=canvas3d.getBoundingClientRect(),w=Math.max(240,rect.width),h=Math.max(240,rect.height),dpr=Math.min(window.devicePixelRatio||1,2);
  canvas3d.width=Math.round(w*dpr);canvas3d.height=Math.round(h*dpr);
  const c=canvas3d.getContext('2d');c.scale(dpr,dpr);
@@ -327,7 +635,7 @@ function drawSpectrogram3d(){
   line([-1.5,1,t*1.6],[-1.43,1,t*1.6],'#a3b9d5');label((low+(high-low)*t).toFixed(0),-1.75,1,t*1.6);
  }
  line([-1.5,-1,0],[1.5,-1,0],'#8ca6c9');line([1.5,-1,0],[1.5,1,0],'#8ca6c9');line([-1.5,1,0],[-1.5,1,1.6],'#8ca6c9');
- label('Frequenza RF (MHz)',0,-1.43,0,'#e0edff');label('Tempo',1.85,.1,0,'#e0edff');label('dBFS/bin',-1.6,1,1.85,'#e0edff');
+ label('RF frequency (MHz)',0,-1.43,0,'#e0edff');label('Time',1.85,.1,0,'#e0edff');label('dBFS/bin',-1.6,1,1.85,'#e0edff');
  const newest=scene3d.rows.at(-1)?.time_s??0;
  const visible=scene3d.rows.filter(r=>newest-r.time_s>=0&&newest-r.time_s<=seconds);
  // Pool frequency bins to retain narrow peaks; bound the surface at 128 x 300.
@@ -357,10 +665,10 @@ function drawSpectrogram3d(){
   // A subtle mesh adds depth without obscuring the color scale.
   c.strokeStyle='rgba(8,18,35,.18)';c.lineWidth=.45;c.stroke();
  }
- if(!mesh.length){c.fillStyle='#b6cae5';c.font='15px -apple-system, sans-serif';c.fillText('In attesa di FFT ricevute',w/2,h/2);}
+ if(!mesh.length){c.fillStyle='#b6cae5';c.font='15px -apple-system, sans-serif';c.fillText('Waiting for received FFTs',w/2,h/2);}
  $('spectrogram3d_low').textContent=`${low} dBFS/bin`;$('spectrogram3d_high').textContent=`${high} dBFS/bin`;
  const paused=$('spectrogram3d_freeze').checked||$('amplitude_freeze').checked;
- $('spectrogram3d_status').textContent=`${paused?'In pausa · ':''}${visible.length} FFT · centro ${(center/1e6).toFixed(3)} MHz`;
+ $('spectrogram3d_status').textContent=`${paused?'Paused · ':''}${visible.length} FFTs · center ${(center/1e6).toFixed(3)} MHz`;
 }
 $('open_spectrogram3d').onclick=()=>{
  if(!dialog3d.open)dialog3d.showModal();
@@ -383,10 +691,265 @@ new ResizeObserver(()=>queueSpectrogram3d(true)).observe(canvas3d);
 
 for(const n of ['grid','autoscale'])$(n).addEventListener('change',draw);
 $('freeze').addEventListener('change',()=>{if(!$('freeze').checked)version=-1;});
-window.addEventListener('resize',draw);draw();poll();setInterval(poll,100);
-window.addEventListener('resize',drawSignal);$('amplitude_scale').addEventListener('change',drawSignal);
+window.addEventListener('resize',()=>{if(modemVisible()){draw();drawSignal();}});draw();poll();setInterval(poll,100);
+$('amplitude_scale').addEventListener('change',drawSignal);
 for(const id of ['amplitude_time_mode','amplitude_fixed_y','signal_view','spectrum_hold','show_level_history','history_auto_y'])$(id).addEventListener('change',drawSignal);
 $('amplitude_freeze').addEventListener('change',()=>{if(!$('amplitude_freeze').checked)signalVersion=-1;drawWaterfall();drawLevelHistory();});drawSignal();
 for(const id of ['show_waterfall','waterfall_freeze','waterfall_seconds','waterfall_min','waterfall_max'])$(id).addEventListener('change',()=>{drawWaterfall();pollWaterfall();});
+</script>
+<script>
+'use strict';
+// IEEE 802.11p Traffic Generator mode. Reuses chartFrame/waterfallColor from the modem script.
+const TG={state:null,busy:false,filled:false,wf:{rows:[],epoch:null,cursor:0,center:null,rate:null},wfBusy:false,uiError:''};
+const TG_MESSAGES=[['cam','Synthetic CAM'],['generic','Generic GN/BTP'],['pcap','MSDUs from PCAP']];
+const TG_MODELS=[['etsi_cam','ETSI CAM (dynamics)'],['periodic','Periodic'],['jitter','Periodic + jitter'],['poisson','Random (Poisson)'],['trace','PCAP trace']];
+const TG_ACS=['AC_VO','AC_VI','AC_BE','AC_BK'];
+const TG_TYPES=[[5,'5 passenger car'],[6,'6 bus'],[7,'7 light truck'],[8,'8 heavy truck'],[9,'9 trailer'],[4,'4 motorcycle'],[3,'3 moped'],[2,'2 cyclist'],[1,'1 pedestrian'],[10,'10 special vehicle'],[11,'11 tram'],[15,'15 roadside unit'],[0,'0 unknown']];
+const TG_MBPS=[3,4.5,6,9,12,18,24,27];
+const TG_DEFAULT_GROUP={name:'group',count:1,message:'cam',model:'etsi_cam',rate_hz:10,jitter:.1,size_min:200,size_max:200,encoding:2,ac:'AC_BE',station_type:5,speed_mps:13.9,btp_port:0,trace_source:'all',mac:''};
+const tgNumber=new Set(['count','rate_hz','jitter','size_min','size_max','encoding','station_type','speed_mps','btp_port']);
+function tgOptions(list,value){return list.map(([v,l])=>`<option value="${v}"${String(v)===String(value)?' selected':''}>${l}</option>`).join('');}
+function tgEscape(text){return String(text).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+// Keep message and model consistent, and grey out fields the group does not use.
+// Disabled inputs are still submitted, so their (valid) values never cause errors.
+function tgSyncRow(tr,changed){
+ const f=name=>tr.querySelector(`[data-f="${name}"]`),msg=f('message'),model=f('model');
+ if(changed==='message'){if(msg.value==='pcap')model.value='trace';else if(model.value==='trace')model.value=msg.value==='cam'?'etsi_cam':'periodic';else if(model.value==='etsi_cam'&&msg.value!=='cam')model.value='periodic';}
+ if(changed==='model'){if(model.value==='trace')msg.value='pcap';else if(model.value==='etsi_cam')msg.value='cam';else if(msg.value==='pcap')msg.value='generic';}
+ const m=msg.value,mo=model.value;
+ const use={rate_hz:!['etsi_cam','trace'].includes(mo),jitter:mo==='jitter',size_min:m==='generic',size_max:m==='generic',
+  station_type:m!=='pcap',speed_mps:m!=='pcap',btp_port:m!=='pcap',trace_source:m==='pcap'};
+ for(const [name,on] of Object.entries(use)){const el=f(name);el.disabled=!on;el.title=on?'':'Not used by this message/model';}
+}
+function tgGroupRow(g){
+ const tr=document.createElement('tr');
+ const num=(f,min,max,step,sep='')=>`<td${sep}><input data-f="${f}" type="number" min="${min}" max="${max}" step="${step}" value="${g[f]}" aria-label="${f}"></td>`;
+ tr.innerHTML=`<td><input data-f="name" class="name" type="text" value="${tgEscape(g.name)}" aria-label="Group name"></td>${num('count',1,512,1)}`+
+  `<td class="sep"><select data-f="message" aria-label="Message">${tgOptions(TG_MESSAGES,g.message)}</select></td><td><select data-f="model" aria-label="Model">${tgOptions(TG_MODELS,g.model)}</select></td>`+
+  `${num('rate_hz',.01,100,'any')}${num('jitter',0,.99,.05)}${num('size_min',0,1448,1)}${num('size_max',0,1448,1)}`+
+  `<td class="sep"><select data-f="encoding" aria-label="PHY rate">${tgOptions(TG_MBPS.map((m,i)=>[i,`${m} Mb/s · ${metadata.encodings[i]}`]),g.encoding)}</select></td>`+
+  `<td><select data-f="ac" aria-label="Access category">${tgOptions(TG_ACS.map(a=>[a,a]),g.ac)}</select></td><td class="sep"><select data-f="station_type" aria-label="Station type">${tgOptions(TG_TYPES,g.station_type)}</select></td>`+
+  `${num('speed_mps',0,70,'any')}${num('btp_port',0,65535,1)}<td class="sep"><input data-f="trace_source" class="mac" type="text" value="${tgEscape(g.trace_source)}" aria-label="Trace source MAC or all"></td>`+
+  `<td><input data-f="mac" class="mac" type="text" placeholder="automatic" value="${tgEscape(g.mac)}" aria-label="Fixed MAC (single-station groups)"></td><td><button class="remove" aria-label="Remove group" title="Remove group">✕</button></td>`;
+ tr.querySelector('button').onclick=()=>{if($('tg_groups').rows.length>1){TG.dirty=true;tr.remove();tgTotal();tgRender();}};
+ tr.querySelectorAll('input,select').forEach(el=>el.addEventListener('input',()=>{if(el.dataset.f==='message'||el.dataset.f==='model')tgSyncRow(tr,el.dataset.f);tgTotal();}));
+ tgSyncRow(tr);
+ return tr;
+}
+function tgReadGroups(){
+ return [...$('tg_groups').rows].map((tr,i)=>{const g={};tr.querySelectorAll('[data-f]').forEach(el=>{const f=el.dataset.f;
+  if(tgNumber.has(f)){if(!el.value.trim()||!Number.isFinite(Number(el.value)))throw Error(`Group ${i+1}: numeric value required (${f})`);g[f]=Number(el.value);}else g[f]=el.value.trim();});return g;});
+}
+function tgTotal(){
+ const rows=$('tg_groups').rows.length;
+ for(const b of $('tg_groups').querySelectorAll('.remove'))b.disabled=rows<=1||!!TG.state?.running;
+ try{const n=tgReadGroups().reduce((a,g)=>a+g.count,0);$('tg_group_total').textContent=`${n} station${n===1?'':'s'} in ${rows} group${rows===1?'':'s'}`;$('tg_group_total').className='pill accent';}
+ catch(e){$('tg_group_total').textContent=e.message;$('tg_group_total').className='pill';}
+}
+function tgFill(cfg){
+ const set=(id,v)=>{$(id).value=v;};
+ set('tg_spacing_mode',cfg.spacing_mode||'default');set('tg_frame_gap',cfg.frame_gap_us??110);$('tg_frame_gap').disabled=$('tg_spacing_mode').value!=='custom';
+ set('tg_mac_prefix',cfg.mac_prefix);set('tg_station_id_base',cfg.station_id_base);set('tg_seed',cfg.seed);set('tg_queue_limit',cfg.queue_limit);set('tg_cam_check_ms',cfg.cam_check_ms);
+ set('tg_wl_kind',cfg.workload.kind);set('tg_wl_target',cfg.workload.target);
+ $('tg_wl_steps').value=cfg.workload.steps.map(([t,l])=>`${t}:${l}`).join(', ');
+ set('tg_wl_start',cfg.workload.start);set('tg_wl_end',cfg.workload.end);set('tg_wl_ramp',cfg.workload.ramp_s);
+ set('tg_trace_speed',cfg.trace_speed);$('tg_trace_loop').checked=cfg.trace_loop;set('tg_max_wait',cfg.max_wait_ms);
+ $('tg_groups').replaceChildren(...cfg.groups.map(tgGroupRow));tgTotal();tgWorkloadRows();
+}
+function tgWorkloadRows(){const k=$('tg_wl_kind').value;$('tg_wl_step_row').hidden=k!=='step';$('tg_wl_ramp_row').hidden=k!=='ramp';}
+function tgConfig(){
+ const n=(id,label)=>{const v=$(id).value;if(!v.trim()||!Number.isFinite(Number(v)))throw Error(`Numeric value required: ${label}`);return Number(v);};
+ const steps=$('tg_wl_steps').value.split(',').filter(x=>x.trim()).map(x=>{const [t,l]=x.split(':').map(v=>Number(v.trim()));if(!Number.isFinite(t)||!Number.isFinite(l))throw Error('Steps: use time_s:level, separated by commas');return [t,l];});
+ return {spacing_mode:$('tg_spacing_mode').value,frame_gap_us:n('tg_frame_gap','minimum frame gap'),seed:n('tg_seed','random seed'),queue_limit:n('tg_queue_limit','queue limit'),max_wait_ms:n('tg_max_wait','max queue wait'),
+  mac_prefix:$('tg_mac_prefix').value.trim(),station_id_base:n('tg_station_id_base','Station ID base'),cam_check_ms:n('tg_cam_check_ms','T_CheckCamGen'),
+  workload:{kind:$('tg_wl_kind').value,target:$('tg_wl_target').value,steps:steps.length?steps:[[0,1]],start:n('tg_wl_start','ramp start level'),end:n('tg_wl_end','ramp end level'),ramp_s:n('tg_wl_ramp','ramp time')},
+  trace_speed:n('tg_trace_speed','replay speed'),trace_loop:$('tg_trace_loop').checked,groups:tgReadGroups()};
+}
+function tgShowError(message){TG.uiError=message;$('tg_error').textContent=message||TG.state?.error||'';}
+$('tg_add_group').onclick=()=>{TG.dirty=true;$('tg_groups').append(tgGroupRow({...TG_DEFAULT_GROUP,name:`group${$('tg_groups').rows.length+1}`}));tgTotal();};
+$('tg_wl_kind').onchange=tgWorkloadRows;
+$('tg_spacing_mode').onchange=()=>{$('tg_frame_gap').disabled=$('tg_spacing_mode').value!=='custom';};
+$('tg_trace_file').onchange=()=>{const f=$('tg_trace_file').files[0];$('tg_trace_name').textContent=f?f.name:'No file selected';};
+$('tg_ack').onchange=()=>tgRender();
+TG.dirty=true;
+$('tg_mode').onchange=()=>tgRender();
+const tgPanel=$('tg_duration').closest('section').parentElement;
+tgPanel.addEventListener('input',event=>{
+ if(event.target.id==='tg_ack'||event.target.id==='tg_mode'||event.target.id==='tg_scenario_file'||event.target.id==='tg_ram_mib'||event.target.id.startsWith('tg_wf_'))return;
+ TG.revision=(TG.revision||0)+1;TG.dirty=true;tgRender();
+});
+$('tg_prepare').onclick=async()=>{
+ const revision=TG.revision||0,duration=Number($('tg_duration').value);
+ try{await action('traffic_ram_budget',{ram_mib:Number($('tg_ram_mib').value)});await action('traffic_configure',tgConfig());await action('traffic_prepare',{duration_s:duration});TG.dirty=(TG.revision||0)!==revision;tgShowError('');tgPoll();}catch(e){tgShowError(e.message);}
+};
+$('tg_save_scenario').onclick=async()=>{
+ TG.fileBusy=true;tgRender();
+ try{const r=await fetch('/api/traffic/scenario',{cache:'no-store'});
+  if(!r.ok){const body=await r.json();throw Error(body.error||r.statusText);}
+  const url=URL.createObjectURL(await r.blob()),a=document.createElement('a');
+  a.href=url;a.download=`scenario_${TG.state.scenario.id.slice(0,12)}.n80211s`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);tgShowError('');
+ }catch(e){tgShowError(`Save scenario: ${e.message}`);}finally{TG.fileBusy=false;tgRender();}
+};
+$('tg_load_scenario').onclick=()=>$('tg_scenario_file').click();
+$('tg_scenario_file').onchange=async()=>{
+ const file=$('tg_scenario_file').files[0];if(!file)return;
+ TG.fileBusy=true;tgRender();
+ try{await action('traffic_ram_budget',{ram_mib:Number($('tg_ram_mib').value)});const r=await fetch('/api/traffic/scenario',{method:'POST',headers:{'Content-Type':'application/octet-stream','X-Control-Token':metadata.token},body:file});
+  const body=await r.json();if(!r.ok)throw Error(body.error||r.statusText);
+  const stateResponse=await fetch('/api/traffic',{cache:'no-store'});if(!stateResponse.ok)throw Error('Could not refresh the loaded scenario');
+  TG.state=await stateResponse.json();tgFill(TG.state.config);TG.filled=true;
+  $('tg_duration').value=TG.state.scenario.duration_s;$('tg_mode').value='deterministic';TG.dirty=false;tgShowError('');
+ }catch(e){tgShowError(`Load scenario: ${e.message}`);}finally{TG.fileBusy=false;$('tg_scenario_file').value='';tgRender();}
+};
+$('tg_cancel_prepare').onclick=async()=>{try{await action('traffic_cancel_prepare');tgPoll();}catch(e){tgShowError(e.message);}};
+$('tg_start').onclick=async()=>{
+ if(!$('tg_ack').checked)return;
+ const seconds=Number($('tg_duration').value);
+ if(!confirm(`Start RF transmission from the B200 for ${seconds} s?\nOnly on an isolated, attenuated bench.`))return;
+ try{const mode=$('tg_mode').value;if(mode==='live')await action('traffic_configure',tgConfig());else await action('traffic_ram_budget',{ram_mib:Number($('tg_ram_mib').value)});
+ await action('traffic_start',{acknowledge:TG.state.limits.acknowledge,duration_s:seconds,mode});tgShowError('');tgPoll();}catch(e){tgShowError(e.message);}
+};
+$('tg_stop').onclick=async()=>{try{await action('traffic_stop');}catch(e){tgShowError(e.message);}};
+$('tg_trace_upload').onclick=async()=>{
+ const file=$('tg_trace_file').files[0];if(!file){tgShowError('Select a PCAP file first');return;}
+ try{const r=await fetch('/api/traffic/trace',{method:'POST',headers:{'Content-Type':'application/octet-stream','X-Control-Token':metadata.token,'X-Trace-Name':file.name.replace(/[^\w.\-]/g,'_')},body:await file.arrayBuffer()});
+  const body=await r.json();if(!r.ok)throw Error(body.error||r.statusText);tgShowError('');tgPoll();}catch(e){tgShowError(`Trace: ${e.message}`);}
+};
+$('tg_trace_groups').onclick=()=>{
+ TG.dirty=true;const trace=TG.state?.trace;if(!trace)return;
+ const sources=Object.keys(trace.sources).filter(mac=>!(parseInt(mac.slice(0,2),16)&1)).slice(0,32);
+ $('tg_groups').replaceChildren(...sources.map((mac,i)=>tgGroupRow({...TG_DEFAULT_GROUP,name:`trace${i+1}`,message:'pcap',model:'trace',trace_source:mac,mac,speed_mps:0})));
+ tgTotal();tgShowError(Object.keys(trace.sources).length>sources.length?'Created at most 32 stations from the most frequent sources (multicast sources are excluded).':'');
+};
+document.querySelectorAll('[data-export]').forEach(button=>button.onclick=async()=>{
+ try{const kind=button.dataset.export,r=await fetch(`/api/traffic/export?kind=${encodeURIComponent(kind)}`,{cache:'no-store'});
+  if(!r.ok){const body=await r.json();throw Error(body.error||r.statusText);}
+  const url=URL.createObjectURL(await r.blob()),a=document.createElement('a');a.href=url;a.download=`its_traffic_${kind}`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+ }catch(e){tgShowError(`Export: ${e.message}`);}
+});
+function tgFmt(v,d=1){return v===null||v===undefined?'—':Number(v).toLocaleString(LOCALE,{maximumFractionDigits:d,minimumFractionDigits:d});}
+function tgPct(v){return v===null||v===undefined?'—':`${(100*v).toFixed(1)} %`;}
+function tgInt(v){return (v||0).toLocaleString(LOCALE);}
+const TG_STATE_LABEL={preparing:'Preparing in RAM',ready:'Scenario ready',arming:'Arming',scheduled:'Scheduled',idle:'Idle',running:'Transmitting',completed:'Completed',stopped:'Stopped',error:'Interrupted'};
+function tgRender(){
+ const s=TG.state;if(!s)return;
+ const lim=s.limits,sum=s.summary,running=s.running;
+ const deterministic=$('tg_mode').value==='deterministic',preparing=s.state==='preparing';
+ const elapsed=s.mode==='deterministic'?(s.progress||0)*s.duration_s:sum?sum.elapsed_s:0;
+ $('tg_prepare').hidden=!deterministic;$('tg_prepare').disabled=running||!!TG.fileBusy;
+ $('tg_load_scenario').disabled=running||!!TG.fileBusy;
+ $('tg_ram_mib').disabled=running||!!TG.fileBusy;
+ $('tg_save_scenario').disabled=running||!!TG.fileBusy||!s.scenario;
+ $('tg_mode').disabled=running||!!TG.fileBusy;
+ $('tg_spacing_mode').disabled=running||!!TG.fileBusy;
+ $('tg_frame_gap').disabled=running||!!TG.fileBusy||$('tg_spacing_mode').value!=='custom';
+ $('tg_cancel_prepare').hidden=!preparing;
+ $('tg_start').textContent=deterministic?'Transmit scenario':'Start generator';
+ const sc=s.scenario;
+ if(sc && Math.ceil(sc.duration_s*1e7)!==Math.ceil(Number($('tg_duration').value)*1e7))TG.dirty=true;
+ $('tg_scenario').textContent=TG.fileBusy?'Reading / writing scenario file…':sc?`${s.scenario_imported?'Loaded scenario':'Scenario'} ${sc.id} · ${tgInt(sc.planned_frames)} planned frames · ${tgInt(sc.dropped)} dropped · ${tgFmt(sc.ram_bytes/1048576,1)} MiB reserved · amplitude ${sc.amplitude} · ${tgPct(sc.tx_airtime_ratio)} TX airtime${TG.dirty?' · settings changed: prepare again':''}${s.run_valid===false?' · LAST RUN INVALID':s.run_valid===true?' · final BURST_ACK confirmed':''}`:'Prepare and repeat in RAM. Save scenario… optionally downloads a .n80211s file; load it later to restore the same IQ.';
+ $('tg_banner').className='tg-banner '+(running?'hw':s.state==='error'?'err':s.state==='completed'?'done':'idle');
+ $('tg_banner_text').textContent=preparing?'Preparing scenario in RAM · no transmission':running?`${s.state==='scheduled'?'Scheduled':s.state==='arming'?'Arming':'TRANSMITTING'} from the B200 · ${tgFmt(elapsed,1)} / ${tgFmt(s.duration_s,1)} s`:
+  'Generator idle · no transmission'+(sum?` · last session ${(TG_STATE_LABEL[s.state]||s.state).toLowerCase()}: ${tgInt(sum.transmitted)} bursts transmitted`:'');
+ for(const id of ['tg_trace_upload','tg_add_group'])$(id).disabled=running;
+ $('tg_stop').hidden=!running||preparing;$('tg_stop').disabled=!running;$('tg_trace_groups').disabled=running||!s.trace;
+ $('tg_start').disabled=running||!!TG.fileBusy||!!lim.refusal||!$('tg_ack').checked||(deterministic&&(!sc||TG.dirty));
+ $('tg_duration').max=lim.max_duration_s;
+ $('tg_refusal').textContent=preparing?'Preparing IQ; no RF transmission.':running?'Scenario active. Stop may leave already queued samples to transmit.':lim.refusal?`Unavailable: ${lim.refusal}`:$('tg_ack').checked?'Ready to transmit.':'Tick the confirmation above to enable Start.';
+ $('tg_refusal').className='readiness'+(lim.refusal&&!running?' tg-warn':'');
+ $('tg_limits').innerHTML=`<span class="pill">Max duration ${tgFmt(lim.max_duration_s,0)} s</span><span class="pill">TX gain ≤ ${lim.max_tx_gain}</span><span class="pill">Max ${tgInt(lim.max_frames)} bursts</span><span class="pill">RAM ${tgInt(lim.ram_mib)} MiB</span>`;
+ $('tg_progress').value=s.progress||0;
+ $('tg_status').textContent=TG_STATE_LABEL[s.state]||s.state;
+ $('tg_error').textContent=s.error||TG.uiError;
+ const t=s.trace;if(t)$('tg_trace_summary').textContent=`Trace “${t.name}”: ${t.frames} replayable frames, ${tgFmt(t.duration_s,3)} s, ${Object.keys(t.sources).length} sources, mean MSDU ${t.mean_msdu_bytes} B${Object.keys(t.skipped).length?` · skipped: ${Object.entries(t.skipped).map(([k,v])=>`${k} ${v}`).join(', ')}`:''}`;
+ if(!t)$('tg_trace_summary').textContent='No source trace loaded. Saved scenarios contain their frozen frames and IQ.';
+ $('tg_c_gen').textContent=tgInt(sum?.generated);
+ $('tg_c_gen_d').textContent=sum?`${tgFmt(sum.generation_rate_hz_1s,1)} frames/s in the last second · mean ${tgFmt(sum.generation_rate_hz,1)} frames/s · ${sum.stations} stations`:'Frames produced by the virtual stations.';
+ $('tg_c_tx').textContent=tgInt(sum?.transmitted);
+ $('tg_c_tx_d').textContent=sum?`${s.mode==='deterministic'?`${tgInt(sum.pending_confirmation)} frames awaiting final ACK · `:''}${tgFmt(sum.transmission_rate_hz_1s,1)} frames/s in the last second · generation-to-send delay mean ${tgFmt(sum.mean_delay_ms,2)} ms, max ${tgFmt(sum.max_delay_ms,2)} ms · queued ${sum.queued}`:'Frames confirmed by the radio; repeatable mode confirms all frames only at the final burst ACK.';
+ $('tg_c_drop').textContent=tgInt(sum?.dropped);
+ $('tg_c_drop_d').textContent=sum?`Queue full ${sum.dropped_queue} · waited > ${s.config.max_wait_ms} ms ${sum.expired} · refused ${sum.refused} · not sent at end ${sum.not_sent}`:'Queue full, waited too long, refused, not sent.';
+ $('tg_c_occ').textContent=sum?tgPct(sum.tx_airtime_ratio_1s):'—';
+ const meas=s.measured;
+ const measText=meas?`${meas.source==='demo'?'demo loopback (not RF)':'measured RF (B200 RX)'} ${tgPct(meas.occupancy_1s)} in the last second${meas.age_s>1?` · no IQ for ${tgFmt(meas.age_s,1)} s`:''}`:'measured RF: n/a (no IQ received)';
+ $('tg_c_occ_d').textContent=`Transmitted airtime in the last second; mean ${sum?tgPct(sum.tx_airtime_ratio):'—'} · offered load ${sum?tgPct(sum.offered_load):'—'} · ${measText}`;
+ $('tg_metrics').textContent=sum?`${s.mode==='deterministic'?'Precomputed session totals; TX confirmation follows final ACK · ':''}Frame log: ${sum.log_frames}${sum.log_truncated?' (truncated; counters stay complete)':''} · waiting-frame order: ${s.ac_order.join(' > ')}`:'';
+ tgTotal();tgCharts();tgStations();
+}
+function tgCharts(){
+ const rows=TG.state?.series||[];
+ const tmax=Math.max(1,TG.state?.duration_s||0,...rows.map(r=>r.t_s+r.span_s));
+ const ymax=Math.max(10,...rows.map(r=>Math.max(r.generation_rate_hz,r.transmission_rate_hz)))*1.1;
+ const line=(chart,values,color,scale=1)=>{chart.c.save();chart.c.beginPath();chart.c.rect(chart.left,chart.top,chart.pw,chart.ph);chart.c.clip();chart.c.strokeStyle=color;chart.c.lineWidth=1.5;chart.c.beginPath();let pen=false;rows.forEach(r=>{const v=values(r);if(v===null||v===undefined){pen=false;return;}const x=chart.px(r.t_s+r.span_s/2),y=chart.py(v*scale);if(pen)chart.c.lineTo(x,y);else chart.c.moveTo(x,y);pen=true;});chart.c.stroke();chart.c.restore();};
+ const legend=(chart,items)=>{chart.c.textAlign='right';items.forEach(([text,color],i)=>{chart.c.fillStyle=color;chart.c.fillText(text,chart.left+chart.pw-8,chart.top+14+13*i);});};
+ const a=chartFrame('tg_rate_chart',0,tmax,0,ymax,'Time since start (s)','frames/s');
+ line(a,r=>r.generation_rate_hz,'#1774ce');line(a,r=>r.transmission_rate_hz,'#2e9b4f');line(a,r=>r.dropped/r.span_s,'#c0392b');
+ legend(a,[['Generated','#1774ce'],['Transmitted','#2e9b4f'],['Dropped','#c0392b']]);
+ const b=chartFrame('tg_occ_chart',0,tmax,0,100,'Time since start (s)','%');
+ line(b,r=>r.tx_airtime_ratio,'#d17400',100);line(b,r=>r.rx_occupancy,'#8e44ad',100);line(b,r=>Math.min(1,r.offered_load),'#7d8794',100);
+ const wl=TG.state?.config?.workload;const varying=wl&&wl.kind!=='static';
+ if(varying)line(b,r=>Math.min(1,r.level/(wl.target==='rate'?Math.max(1,wl.start,wl.end,...wl.steps.map(x=>x[1])):1)),'#1774ce',100);
+ legend(b,[['Transmitted airtime','#d17400'],['Measured RF (RX)','#8e44ad'],['Offered load (max 100%)','#7d8794'],...(varying?[['Workload level (normalized)','#1774ce']]:[])]);
+}
+function tgStations(){
+ const rows=TG.state?.stations||[];
+ $('tg_stations').innerHTML=rows.length?rows.map(r=>`<tr><td class="n">${r.index}</td><td>${tgEscape(r.group)}</td><td>${r.mac}</td><td class="n">${r.station_id}</td><td>${r.message} / ${r.model}</td><td>${r.ac}</td><td class="n">${r.rate_mbps} Mb/s</td><td class="n">${r.generated}</td><td class="n">${r.transmitted}</td><td class="n">${r.dropped_queue+r.expired+r.refused+r.not_sent}</td><td class="n">${r.queued}</td><td class="n">${tgFmt(r.generation_rate_hz,2)}</td><td class="n">${tgFmt(r.transmission_rate_hz,2)}</td><td class="n">${tgFmt(r.mean_psdu_bytes,0)}</td><td class="n">${tgFmt(r.mean_delay_ms,2)} / ${tgFmt(r.p95_delay_ms,2)}</td><td class="n">${tgFmt(r.airtime_s,4)}</td></tr>`).join(''):
+  '<tr><td colspan="16" class="muted" style="text-align:center;padding:14px">No session yet. Statistics appear once the generator runs.</td></tr>';
+}
+function tgDrawSpectrum(){
+ const s=TG.state,spec=s?.spectrum;
+ const center=spec?.center_hz??lastState?.applied?.freq??5860e6,rate=spec?.sample_rate_hz??lastState?.applied?.sample_rate??10e6;
+ const chart=chartFrame('tg_spectrum',(center-rate/2)/1e6,(center+rate/2)/1e6,-120,0,'RF frequency (MHz)','Level (dBFS/bin)');
+ if(spec){const {c,px,py,left,top,pw,ph}=chart;c.save();c.beginPath();c.rect(left,top,pw,ph);c.clip();
+  for(const [values,color] of [[spec.peak_hold_dbfs_bin,'#f0b27a'],[spec.dbfs_bin,'#1774ce']]){c.strokeStyle=color;c.lineWidth=1;c.beginPath();values.forEach((v,i)=>{const x=px((center+spec.offset_hz[i])/1e6),y=py(v);if(i)c.lineTo(x,y);else c.moveTo(x,y);});c.stroke();}
+  c.restore();}
+ $('tg_spec_status').textContent=!spec?(s?.radio?.mode==='tx'?'Radio in TX-only mode: no received IQ':'Waiting for received IQ'):spec.age_s>1?`Last update ${tgFmt(spec.age_s,1)} s ago`:`${s.radio.demo?'Demo IQ (software loopback)':'Received IQ'} · center ${(center/1e6).toFixed(3)} MHz`;
+}
+function tgDrawWaterfall(){
+ const w=TG.wf,seconds=Number($('tg_wf_seconds').value),low=Number($('tg_wf_min').value),high=Number($('tg_wf_max').value);
+ if(!Number.isFinite(low)||!Number.isFinite(high)||low>=high)return;
+ const center=w.center??lastState?.applied?.freq??5860e6,rate=w.rate??10e6;
+ const chart=chartFrame('tg_waterfall',(center-rate/2)/1e6,(center+rate/2)/1e6,-seconds,0,'RF frequency (MHz)','Time before latest FFT (s)');
+ const {c,left,top,pw,ph}=chart,rows=w.rows,columns=rows.length?rows.at(-1).levels.length:512,height=Math.max(1,Math.round(ph));
+ const raster=document.createElement('canvas');raster.width=columns;raster.height=height;
+ const rc=raster.getContext('2d'),img=rc.createImageData(columns,height);
+ for(let i=0;i<img.data.length;i+=4){img.data[i]=8;img.data[i+1]=12;img.data[i+2]=32;img.data[i+3]=255;}
+ const colors=Array.from({length:361},(_,v)=>waterfallColor((-160+v*.5-low)/(high-low))),newest=rows.length?rows.at(-1).time_s:0;
+ for(const row of rows){const age=newest-row.time_s;if(age<0||age>=seconds||row.levels.length!==columns)continue;
+  const start=Math.floor(age/seconds*height),end=Math.min(height,Math.max(start+1,Math.ceil((age+.1)/seconds*height)));
+  for(let y=start;y<end;y++)for(let x=0;x<columns;x++){const col=colors[Math.max(0,Math.min(360,row.levels[x]))],i=(y*columns+x)*4;img.data[i]=col[0];img.data[i+1]=col[1];img.data[i+2]=col[2];}}
+ rc.putImageData(img,0,0);c.imageSmoothingEnabled=false;c.drawImage(raster,left,top,pw,ph);
+ $('tg_wf_low').textContent=`${low} dBFS/bin`;$('tg_wf_high').textContent=`${high} dBFS/bin`;
+}
+async function tgPollWaterfall(){
+ if(TG.wfBusy)return;TG.wfBusy=true;
+ try{const w=TG.wf;
+  const r=await fetch(`/api/traffic/waterfall?after=${w.cursor}`,{cache:'no-store'});if(!r.ok)throw Error(`HTTP ${r.status}`);const d=await r.json();
+  if(d.epoch!==w.epoch){w.rows=[];w.epoch=d.epoch;}
+  w.center=d.center_hz;w.rate=d.sample_rate_hz;w.rows.push(...d.rows);w.cursor=d.latest_seq;
+  if(w.rows.length){const newest=w.rows.at(-1).time_s;w.rows=w.rows.filter(row=>newest-row.time_s<=30).slice(-300);}
+  tgDrawWaterfall();
+ }catch(e){$('tg_spec_status').textContent=`Waterfall: ${e.message}`;}finally{TG.wfBusy=false;}
+}
+async function tgPoll(){
+ if($('tab_traffic').hidden||TG.busy)return;TG.busy=true;
+ try{const r=await fetch('/api/traffic',{cache:'no-store'});if(!r.ok)throw Error(`HTTP ${r.status}`);TG.state=await r.json();
+  if(!TG.filled){tgFill(TG.state.config);$('tg_ram_mib').value=TG.state.limits.ram_mib;TG.filled=true;}
+  tgRender();tgDrawSpectrum();await tgPollWaterfall();
+ }catch(e){$('tg_status').textContent=`Server unreachable: ${e.message}`;}finally{TG.busy=false;}
+}
+function showTab(name){
+ const traffic=name==='traffic';$('tab_modem').hidden=traffic;$('tab_traffic').hidden=!traffic;
+ $('tab_btn_modem').setAttribute('aria-selected',String(!traffic));$('tab_btn_traffic').setAttribute('aria-selected',String(traffic));
+ document.title=traffic?'Traffic Generator · NetlabRadio':'SDR Modem · NetlabRadio';
+ // Force a redraw of the modem plots on return: their canvases were hidden.
+ if(traffic){tgPoll();}else{version=-1;signalVersion=-1;draw();drawSignal();}
+}
+$('tab_btn_modem').onclick=()=>{history.replaceState(null,'','#modem');showTab('modem');};
+$('tab_btn_traffic').onclick=()=>{history.replaceState(null,'','#traffic');showTab('traffic');};
+showTab(location.hash==='#traffic'?'traffic':'modem');
+for(const id of ['tg_wf_seconds','tg_wf_min','tg_wf_max'])$(id).addEventListener('change',tgDrawWaterfall);
+window.addEventListener('resize',()=>{if(!$('tab_traffic').hidden){tgCharts();tgDrawSpectrum();tgDrawWaterfall();}});
+setInterval(tgPoll,400);
 </script>
 </html>

@@ -1,5 +1,146 @@
 # Validation performed
 
+## Scenario RAM accounting correction — December 14, 2026
+
+- Reproduced the reported RAM error with 10 periodic CAM vehicles at 94 Hz,
+  one RSU at 100 Hz and one bus at 10 Hz, duration 10 s, encoding 2 (6 Mbit/s).
+  The old fixed 32 KiB/frame reservation rejected that workload at 512 MiB.
+- Replaced it with actual IQ/PSDU lengths plus a 4 KiB/frame allowance for both
+  record copies and queue/index overhead. The same workload prepares 10,500
+  frames without drops, with 169.7 MiB IQ and a 224.4 MiB total reservation.
+- GUI and CLI now accept a scenario RAM budget of 64..8192 MiB (default 512).
+  Preparation, archive loading, upload size limits and repeat-start validation
+  use the same setting. Errors include the current minimum requirement and
+  component breakdown. Budget changes do not alter waveform identity.
+- Full suite: **115 tests passed**. Regression tests cover the reported 10 s
+  workload, budget validation, active-run rejection, start after lowering the
+  budget and the HTTP setting. No RF transmission was performed.
+
+## Optional scenario save/load — December 14, 2026
+
+- Full suite: **110 tests passed**. Added archive roundtrips through real files,
+  identical IQ/schedule/identifier and report restoration, including overload,
+  step workloads, empty scenarios, fractional durations and PCAP replay without
+  the original trace. Import is tested with the encoder and generation disabled.
+- Rejected malformed versions/formats, corrupted/truncated/extra data, invalid
+  FCS/IQ, overlapping/missing/duplicate schedule entries and duration/frame/RAM
+  limit violations. Failed imports preserve the existing scenario; active runs
+  refuse file operations. Imported amplitude is preserved across modem settings.
+- HTTP tests cover authenticated upload, download headers, restoration and
+  repeated byte-identical download. Existing RAM-only preparation tests pass.
+- Browser demo: loaded a saved 0.2 s scenario at amplitude 0.1 into an app using
+  the default amplitude, verified restored ID/duration and enabled Save, and
+  downloaded it. The download matched the original file byte for byte. No
+  browser console errors. No RF transmission was performed.
+
+## Repeatable IQ in RAM — December 14, 2026
+
+- Sample-index planning and repeated frozen IQ verified without file I/O;
+  decoded frames match the planned PSDUs, including across streaming blocks.
+- Deterministic overload/drop handling, RAM/frame/log limits, cancellation,
+  template isolation and repeat sessions covered by automated tests.
+- Simulated UHD C API verifies the device-clock timestamp, continuous samples,
+  first SOB/last EOB, final ACK, error invalidation and cleanup fault latch.
+- Real modem TX worker with a fake radio verifies repeated identical IQ,
+  exclusion of UDP traffic and refusal of concurrent radio edits. HTTP tests
+  cover offline preparation and invalidation.
+- Browser demo: prepared a 10 s scenario (332 frames, 28.8 MiB reservation),
+  verified ready state and invalidation warning after a seed edit. No browser
+  console errors. Both scripts parse and DOM references resolve.
+- Full suite: **97 tests passed**, including coding-reference and UHD ABI checks.
+  **No RF transmission was performed for this update.** Sample-relative timing,
+  sustained streaming and analog reproducibility must still be measured on a
+  B200 with an independent receiver in an attenuated RF setup.
+
+## Traffic generator transmits for real; simulation removed — December 14, 2026
+
+- The offline simulation is gone: no EDCA simulator, batch/real-time modes,
+  synthetic spectrum or `--traffic-sim`/`--traffic-out`/`--traffic-trace`/
+  `--traffic-duration`. Starting the generator transmits the stations'
+  traffic through the B200 under the existing safeguards; step and ramp
+  workloads are now allowed during transmission.
+- Full regression suite: **80 tests passed** (52 existing plus 28 in
+  `tests/test_traffic.py`), three consecutive runs. `--self-test` passes.
+- Encoder speed-up: `scramble()` and `convolutional()` in
+  `ieee80211p_native.py` were vectorized with NumPy (they were per-bit Python
+  loops). Output is bit-identical to the previous functions on 400 random
+  inputs (0..5000 bits, all seeds); `encode()` of a 282-byte PSDU went from
+  1.7 ms to 0.38 ms. The trigger: with the old encoder, in a session with
+  short idle gaps between bursts, each encode took 3–7 ms (macOS lowers the
+  CPU clock between bursts), which limited the generator to about 190
+  bursts/s in the test with a simulated radio.
+- Queue: waiting frames leave in AC order then generation order; frames
+  older than the maximum wait expire; queue limit enforced; generated =
+  transmitted + dropped after the session.
+- Simulated UHD radio through the real `run()` TX thread: frames sent at
+  generation time (delay < 50 ms with a 1 ms radio; 392/392 sent at 300
+  frames/s with a mean delay of 2.7 ms); bursts decode to the logged PSDUs;
+  `transmitted.pcap` matches the transmitted frames in transmit order; with a
+  20 ms radio, AC_VO is fully served while AC_BK accumulates delay; a step
+  workload changes the transmitted rate (≈100 then ≈300 frames/s); refusals
+  for gain, `rx` mode, demo, `--traffic-no-hw-tx`, wrong acknowledgement and
+  duration; gain raised during a session, the frame cap and stopping the
+  radio all end the session.
+- tshark 4.6.8 on frames generated without a radio (27 stations, 20 s):
+  2184 frames, no malformed packets or warnings, all FCS good, 1396 CAMs, 694
+  with a low-frequency container.
+- GUI: both scripts parse in JavaScriptCore, every element id referenced
+  exists, no duplicates. **The tab was not inspected in a browser and no
+  session with the real B200 was run for this update.**
+
+## IEEE 802.11p Traffic Generator — December 10, 2026
+
+*Superseded by the December 14 entry: the offline simulation, EDCA model and
+`--traffic-sim` described here were removed.*
+
+- Full regression suite: **82 tests passed** (52 existing, unchanged, plus 30
+  in `tests/test_traffic.py`), three consecutive runs, launcher environment
+  with Numba. `--self-test` still passes.
+- Airtime model equals the sample length of `encode()` for all eight rates and
+  28..1530-byte PSDUs; generated CAM and generic frames decode bit-exactly with
+  the existing `Receiver` (FCS valid).
+- Wireshark/tshark 4.6.8: a 20 s scenario with 27 stations (vehicles, RSUs,
+  buses, generic 0–1448-byte payloads) produced 2914 frames with no malformed
+  packets or warnings, FCS good, 1698 CAMs decoded (716 with a low-frequency
+  container, 40 RSU containers). This check found and fixed one encoding
+  error before release (an extension bit wrongly added to
+  `YawRateConfidence`). A tshark test is included and skipped if tshark is
+  absent.
+- EDCA invariants under load (120 stations, AC_VO/AC_BE): every non-colliding
+  start at least AIFS after the previous busy period, colliding starts within
+  8 µs, busy time equal to the union of transmission intervals, conservation
+  generated = scheduled + dropped + unsent. AC_VO access delay < AC_BK under
+  saturation; immediate access on an idle medium; queue limit enforced.
+  Batch and incremental (50 ms steps) advancing give identical schedules.
+- Traffic models: periodic 10 Hz ±1 frame over 60 s; Poisson within 5σ;
+  ETSI CAM intervals 100..1000 ms in multiples of `T_CheckCamGen`, RSU 1 Hz,
+  low-frequency container every 500 ms; step/ramp workload levels and scaled
+  rates. A station's generation times are unchanged when other stations are
+  added (separate traffic and MAC random streams; the first implementation
+  failed this test and was fixed).
+- Replay: export → import → replay preserves MSDUs and relative timing;
+  speed factor, looping, pcapng with ns-resolution option, Ethernet
+  GeoNetworking, skipped non-GN frames.
+- Energy-detection occupancy: 30 % duty-cycle test signal measured as 30 %;
+  occupancy of the synthetic baseband within 2 points of the simulated busy
+  ratio.
+- Hardware path with a simulated UHD radio through the real `run()` TX
+  thread: bursts transmitted only after arming; refused with
+  `--traffic-no-hw-tx`, in demo mode, with wrong acknowledgement, excessive
+  duration, non-static workload or `tx_gain` above the limit; raising
+  `tx_gain` during a session aborts it; stopping the radio aborts it;
+  transmitted bursts decode to the scheduled PSDUs; generator bursts are
+  counted separately from UDP `TX`.
+- HTTP API on the demo server: configuration validation, real-time and batch
+  sessions, synthetic waterfall rows, all exports, trace upload, per-source
+  replay counts equal to the original trace, token/origin checks.
+- GUI: both scripts parse in JavaScriptCore and every element referenced by
+  the new tab exists in the page. **The new tab was not inspected in a
+  browser during this update**; check it visually before relying on it.
+- **No hardware transmission, on-air test or measurement with a connected
+  B200 was performed for this update.** Hardware-session timing, achievable
+  burst rate and measured occupancy on real hardware are unvalidated.
+
 ## Antenna controls, capture safety and diagnostics — November 30, 2026
 
 - Full regression suite: **48 tests passed**, using the launcher environment

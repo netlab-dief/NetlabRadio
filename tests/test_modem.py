@@ -22,7 +22,7 @@ class ModemTests(unittest.TestCase):
         self.assertEqual(rx.good,1)
         self.assertEqual(sum(rx.errors.values()),rx.bad)
 
-    def test_capture_preserves_existing_file_flushes_and_marks_bad_crc(self):
+    def test_capture_overwrites_same_file_flushes_and_marks_bad_crc(self):
         with tempfile.TemporaryDirectory() as tmp:
             path=Path(tmp)/'rx.pcap';path.write_bytes(b'previous capture')
             writer=m.Pcap(path,5910e6,10e6)
@@ -34,11 +34,15 @@ class ModemTests(unittest.TestCase):
             self.assertEqual(raw[54:],bad)
             self.assertEqual(writer.status()['bad_fcs'],1)
             self.assertEqual(writer.status()['bytes'],len(raw))
-            self.assertEqual(path.read_bytes(),b'previous capture')
-            second=m.Pcap(path,5910e6,10e6)
-            self.assertNotEqual(writer.path,second.path)
-            second.close();writer.close()
+            self.assertEqual(writer.path,path.resolve())
+            writer.close()
             self.assertFalse(writer.status()['active'])
+            second=m.Pcap(path,5910e6,10e6)
+            self.assertEqual(writer.path,second.path)
+            self.assertEqual(path.stat().st_size,24)
+            self.assertEqual(second.status()['frames'],0)
+            self.assertEqual(list(Path(tmp).glob('*.pcap')),[path])
+            second.close()
 
     def test_all_rates_with_channel(self):
         m.self_test()
@@ -193,6 +197,13 @@ class UHDTests(unittest.TestCase):
         r=self.make_radio()
         r.transmit(np.ones(10,np.complex64))
         self.assertEqual(r.api.sends,[(1110,4)])
+
+    def test_custom_transmit_padding(self):
+        for gap in (0, 1, 500):
+            with self.subTest(gap=gap):
+                r = self.make_radio()
+                r.transmit(np.ones(10, np.complex64), padding=(0, gap))
+                self.assertEqual(r.api.sends, [(10 + gap, 4)])
 
     def test_short_send_is_not_retried_as_an_intact_burst(self):
         r=self.make_radio(short=True)
