@@ -191,6 +191,10 @@ pre{font:11px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--s
    <div class="stat"><div class="k">Overflows</div><div class="v" id="st_overflow">0</div></div>
    <div class="stat"><div class="k">Lost blocks</div><div class="v" id="st_lost">0</div></div>
    <div class="stat"><div class="k">Decoder load</div><div class="v" id="st_load">0×</div></div>
+   <div class="stat"><div class="k">RX Timeouts</div><div class="v" id="st_rx_timeouts">0</div></div>
+   <div class="stat"><div class="k">RX Restarts</div><div class="v" id="st_rx_restarts">0</div></div>
+   <div class="stat"><div class="k">Last IQ</div><div class="v" id="st_last_iq">—</div></div>
+   <div class="stat"><div class="k">RX Status</div><div class="v" id="st_rx_status">Stopped</div></div>
   </div>
   <div id="frame" class="last-frame" style="margin-top:10px">Waiting for received OFDM symbols.</div>
   <div id="counts" class="stat-detail" style="margin-top:8px">—</div>
@@ -575,6 +579,13 @@ async function poll(){
   $('radio_summary').textContent=`Applied: ${(s.applied.freq/1e6).toFixed(6)} MHz · ${(s.applied.sample_rate/1e6).toFixed(6)} MS/s · RF filter ${parts.length?parts.join(' / '):s.applied.rf_bandwidth?`${(s.applied.rf_bandwidth/1e6).toFixed(3)} MHz requested`:'auto'}`;
   $('pending').textContent=names.some(n=>s.config[n]!==s.applied[n])?'Applying…':'';
   const c=s.counters;
+  const rxStatus=!s.running?'Stopped':s.demo?'Demo':!s.ready?'Waiting':c.rx_status||'—';
+  $('st_rx_status').textContent=rxStatus;
+  $('st_rx_status').parentElement.classList.toggle('bad',rxStatus==='Stalled');
+  $('st_rx_timeouts').textContent=fmtInt(c.rx_timeouts||0);
+  $('st_rx_restarts').textContent=fmtInt(c.rx_restarts||0);
+  $('st_last_iq').textContent=!s.running||s.demo||!s.ready||c.last_iq_ms==null?'—':
+    c.last_iq_ms<1000?c.last_iq_ms+' ms':(c.last_iq_ms/1000).toFixed(1)+' s';
   $('st_rx').textContent=fmtInt(c.rx);$('st_tx').textContent=fmtInt(c.tx)+(c.traffic_tx?` + ${fmtInt(c.traffic_tx)}`:'');$('st_tx').title=c.traffic_tx?'UDP TX + Traffic Generator bursts':'';
   $('st_fcs').textContent=fmtInt(c.fcs);$('st_overflow').textContent=fmtInt(c.overflow);$('st_lost').textContent=fmtInt(c.dropped);$('st_load').textContent=`${c.decode_load||0}×`;
   for(const [id,v] of [['st_fcs',c.fcs],['st_overflow',c.overflow],['st_lost',c.dropped]])$(id).parentElement.classList.toggle('bad',!!v);

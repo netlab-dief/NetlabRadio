@@ -31,9 +31,9 @@ except ModuleNotFoundError as exc:
 fs = 10_000_000
 gap_us = 100  # Valore predefinito, modificabile anche con --gap-us
 args = SimpleNamespace(
-    uhd_library=None, device="type=b200", mode="tx", sample_rate=fs,
+    uhd_library=None, device="type=b200,serial=3288FCB", mode="tx", sample_rate=fs,
     rf_bandwidth=10_000_000, freq=5_860_000_000, lo_offset=0,
-    tx_gain=0.1, tx_antenna="TX/RX", rx_antenna="RX2",
+    tx_gain=0.85, tx_antenna="TX/RX", rx_antenna="RX2",
 )
 
 

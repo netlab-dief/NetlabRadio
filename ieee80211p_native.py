@@ -949,7 +949,60 @@ def run(args, control=None):
             receiver = Receiver(args.sample_rate,args.threshold,getattr(args,"chan_est",0),
                                 control.symbols if control is not None else None,
                                 keep_bad_fcs=getattr(args,'save_bad_fcs',False))
+            # Measure stream progress independently of packet detection.
+            counters.update(rx_timeouts=0, rx_restarts=0, last_iq_ms=None, rx_status="Waiting")
+            last_iq = None
+            attempts = 0
+            restart_gap = threading.Event()
+
+            def watch_rx():
+                nonlocal attempts, armed_at
+                now = time.monotonic()
+                last = last_iq
+                counters["last_iq_ms"] = None if last is None else round((now-last)*1000)
+                if last is not None and last >= armed_at:
+                    attempts = 0
+                if now - max(armed_at, last or 0) < 1.0:
+                    counters["rx_status"] = ("Running" if last is not None and last >= armed_at
+                                             else "Recovering" if attempts else "Waiting")
+                    return
+                counters["rx_status"] = "Stalled"
+                if attempts >= 3:
+                    return
+                # Serialize with settings and shutdown in the controller thread.
+                reconfiguring.set()
+                try:
+                    if not capture_lock.acquire(timeout=0.3):
+                        return
+                    try:
+                        if stop.is_set() or last_iq != last:
+                            return
+                        with decode_lock:
+                            if stop.is_set():
+                                return
+                            LOG.warning("RX: no IQ for >=1 s, restarting stream (%d/3)", attempts+1)
+                            radio.command(False)
+                            while True:
+                                try:
+                                    iq_queue.get_nowait()
+                                except queue.Empty:
+                                    break
+                            receiver.reset()
+                            restart_gap.set()
+                            if stop.is_set():
+                                return
+                            radio.command(True)
+                            armed_at = time.monotonic()
+                            attempts += 1
+                            counters["rx_restarts"] += 1
+                            counters["rx_status"] = "Recovering"
+                    finally:
+                        capture_lock.release()
+                finally:
+                    reconfiguring.clear()
+
             def capture():
+                nonlocal last_iq
                 discontinuity = False
                 monitor_gap = False
                 while not stop.is_set():
@@ -958,12 +1011,18 @@ def run(args, control=None):
                         continue
                     with capture_lock:
                         iq,ts,error = radio.receive(args.block_size)
+                        if error == 1:
+                            counters["rx_timeouts"] += 1
                         if error==8:
                             counters["overflow"] += 1
                             discontinuity = True
                             monitor_gap = True
                         if not len(iq):
                             continue
+                        last_iq = time.monotonic()
+                        if restart_gap.is_set():
+                            monitor_gap = True
+                            restart_gap.clear()
                         if control is not None:
                             # Raw IQ tap precedes the decode queue and packet detection.
                             control.samples(iq,args.sample_rate,ts,monitor_gap,center_freq=args.freq)
@@ -1011,6 +1070,7 @@ def run(args, control=None):
                         counters['detected'] = receiver.detected
                         counters.update(receiver.errors)
             radio.command(True)
+            armed_at = time.monotonic()
             start(capture)
             start(decode_worker)
         if radio.tx:
@@ -1109,6 +1169,8 @@ def run(args, control=None):
             control.ready()
         next_log = time.monotonic()+5
         while not stop.wait(0.1):
+            if radio.rx:
+                watch_rx()
             if control is not None:
                 control.stats(counters,iq_queue.qsize())
                 traffic_guard = getattr(control, 'traffic', None)
@@ -1143,6 +1205,9 @@ def run(args, control=None):
                                     receiver.chan_est = args.chan_est
                                     pcap.frequency,pcap.rate = args.freq,args.sample_rate
                                     radio.command(True)
+                                    armed_at = time.monotonic()
+                                    attempts = 0
+                                    last_iq = None
                             reconfiguring.clear()
                             control.radio_info(radio)
                             control.applied(settings,reset)
